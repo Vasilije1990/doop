@@ -217,12 +217,14 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     })
   }
 
-  /** The canvas's document where the iframe is to get it, having another. Not over a text edit, nor
-   *  before the last words of one are saved. */
-  function pending(): FrameDocument | null {
-    if (!win || state.getState().editing || settling) return null
+  /** The canvas's document, when the iframe has another. */
+  function ahead(): FrameDocument | null {
     const next = host.document()
     return next && (next.source !== posted.source || next.shared !== posted.shared) ? next : null
+  }
+  /** That one, when the iframe can have it now: not over a text edit, nor before the last words of one are saved. */
+  function pending(): FrameDocument | null {
+    return win && !state.getState().editing && !settling ? ahead() : null
   }
 
   function flush() {
@@ -349,7 +351,7 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     /* That an element is gone, or where it has gone, is for the canvas's own document to say: not for one a change has
        left behind, nor for a drag's temporary one. */
     const current =
-      about?.doc === posted.doc && about.edits >= edits && posted.showing.source === posted.source && !pending()
+      about?.doc === posted.doc && about.edits >= edits && posted.showing.source === posted.source && !ahead()
     if (box || current) place(selector, box)
     if (!current && path !== selector) {
       undecided = true

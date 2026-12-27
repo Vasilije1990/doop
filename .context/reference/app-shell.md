@@ -38,11 +38,11 @@ page: [INDEX.md](INDEX.md).
   only once. A question that a newer one of its kind replaces takes a turn (`session.turn('click')`), so no caller
   counts its requests. `watch` keeps where elements are in `boxes` through every change of the document: the picked
   ones, those with a comment pin, the one whose Layers row is hovered. Only the canvas's own document can say that one
-  of them is gone or has moved. The runtime tells once of images, fonts and stylesheets that load close together
-  (`notifyLoaded` in `src/frame-runtime/commands.ts`), since all of these are asked about again each time. Code that
-  only has a frame's id asks through `requestFrame` in `src/lib/frameBridge.ts`, which goes to the same session, and a
-  panel that shows what a frame says reads it with `useFrameReads` (`src/hooks/use-frame-reads.ts`). Tests:
-  `frameSession.test.ts`, where the test plays the runtime.
+  of them is gone or has moved, so while an open text keeps a newer one out, nothing does. The runtime tells once of
+  images, fonts and stylesheets that load close together (`notifyLoaded` in `src/frame-runtime/commands.ts`), since all
+  of these are asked about again each time. Code that only has a frame's id asks through `requestFrame` in
+  `src/lib/frameBridge.ts`, which goes to the same session, and a panel that shows what a frame says reads it with
+  `useFrameReads` (`src/hooks/use-frame-reads.ts`). Tests: `frameSession.test.ts`, where the test plays the runtime.
 - Chromium shell (the macOS and Linux apps): `desktop/src-tauri-chromium` builds the same sources (its
   `[[bin]]` and build script point into `desktop/src-tauri`) on Tauri 3.0.0-alpha.7 with
   `tauri-runtime-cef` 3.0.0-alpha.8 (CEF 156, Chromium 156), so frame iframes render out of the

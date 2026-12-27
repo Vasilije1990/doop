@@ -572,6 +572,26 @@ it('takes no element for gone, nor moved, on the word of a document older than t
   expect(found.mock.calls).toEqual([[expect.objectContaining({ path: null, box: null, seen: true })]])
 })
 
+it('takes no element for gone while an open text keeps the newer document out', async () => {
+  const frame = open()
+  frame.boot()
+  frame.render()
+  frame.session.startEdit(undefined, { caret: false, protectInstances: false })
+  /* somebody adds a layer, and its row is clicked */
+  frame.canvas.source = 'first, and a layer'
+  frame.session.update()
+  const found = vi.fn()
+  frame.session.watch(['#layer'], found)
+  await frame.locate(null, 1)
+  expect(found).not.toHaveBeenCalled()
+  frame.session.endEdit()
+  await frame.send({ event: 'settled', reqId: frame.last('doop:settle').reqId })
+  await vi.advanceTimersByTimeAsync(150)
+  frame.render()
+  await frame.locate(5, 2)
+  expect(found.mock.calls).toEqual([[expect.objectContaining({ path: '#layer' })]])
+})
+
 it('asks again where an element is once the canvas is back at the document that shows', async () => {
   const { frame, chunk } = openStream()
   await chunk('one, and its copy')
