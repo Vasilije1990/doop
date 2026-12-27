@@ -57,6 +57,7 @@ import { noteStoredLength } from './storedText.ts'
 import { reportRender } from './componentRenderReports.ts'
 import { noteRefsUnknown, refsHtmlLoaded } from './actorRefs.ts'
 import { env } from './env.ts'
+import { InputError } from './inputError.ts'
 import { sameDefinitions } from './actorRender.ts'
 import { framePool, TURN_TIMEOUT_MS } from './frameThread.ts'
 import type preparePageFrame from './pageFrameWorker.ts'
@@ -83,13 +84,13 @@ const DONE = Promise.resolve()
 /** `openReach` when nothing was left unread */
 const NOTHING_MISSED: Promise<ReadonlySet<string>> = Promise.resolve(new Set<string>())
 
-export class PageLimitError extends Error {
+export class PageLimitError extends InputError {
   constructor() {
     super(`A canvas holds at most ${MAX_PAGES} pages.`)
   }
 }
 
-export class GuideLimitError extends Error {
+class GuideLimitError extends InputError {
   constructor() {
     super(`A canvas holds at most ${MAX_GUIDES} guides.`)
   }

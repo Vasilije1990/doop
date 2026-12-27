@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid'
 import * as actions from '../actions.ts'
+import type { StorybookJobView } from '../../shared/api/storybook.ts'
 import { STORYBOOK_WORKER, type StorybookRunResult } from '../../shared/storybookSource.ts'
 import { runStorybookImport, summarize, type StorybookImportInput } from './importer.ts'
 
@@ -99,7 +100,7 @@ export async function waitForJob(job: StorybookJob, ms: number): Promise<boolean
 }
 
 /** What the import section and an agent read of a job. */
-export function jobView(job: StorybookJob) {
+export function jobView(job: StorybookJob): StorybookJobView {
   return {
     id: job.id,
     state: job.state,

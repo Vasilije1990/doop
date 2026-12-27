@@ -3,6 +3,8 @@ import { PropertyCommitPending } from '../propertyCommit.ts'
 import { NotSaved } from '../notSaved.ts'
 import { WorkBudgetError } from '../workBudget.ts'
 import type { OpenTransaction } from '../journal.ts'
+import { refuse } from '../apiRoute.ts'
+import { messageOf } from '../http.ts'
 import { RendererBusyError } from '../renderBrowser.ts'
 import { reportError } from '../errorReports.ts'
 import { CanvasMismatchError, FRAME_CHANGED, FrameVersionConflict } from '../canvasWrites.ts'
@@ -32,20 +34,29 @@ export const undoRequest: express.ErrorRequestHandler = (error, _req, res, next)
 }
 
 /** Undo a failed import before answering 400. Budget, load and storage errors go
- *  to the shared rollback and refusal handlers. */
+ *  on to the shared rollback and refusal handlers. */
+export function refuseImport(res: express.Response, error: unknown, fallback: string) {
+  if (error instanceof WorkBudgetError || error instanceof RetryLaterError || error instanceof NotSaved) throw error
+  undoRequestWrites(res)
+  return refuse(400, messageOf(error, fallback))
+}
+
+/** `refuseImport` as the error handler of a route registered by hand.
+ *  @public for the add-ons' import routes */
 export const importRefusal =
   (fallback: string): express.ErrorRequestHandler =>
   (error, _req, res, next) => {
-    if (res.headersSent || error instanceof WorkBudgetError || error instanceof RetryLaterError) return next(error)
-    if (error instanceof NotSaved) return next(error)
-    undoRequestWrites(res)
-    res.status(400).json({ error: error instanceof Error ? error.message : fallback })
+    if (res.headersSent) return next(error)
+    const { status, body } = refuseImport(res, error, fallback)
+    res.status(status).json(body)
   }
 
 /** A change Postgres did not store (server/notSaved.ts): nothing changed, and the person is told
- *  to try again. No `Retry-After`: with one the browser would send the change again by itself. */
+ *  to try again. No `Retry-After`: with one the browser would send the change again by itself. A
+ *  route that says so in its own words (its definition's `failure`) is answered with those, by
+ *  `routeErrorAnswer`. */
 export const notSaved: express.ErrorRequestHandler = (error, _req, res, next) => {
-  if (!(error instanceof NotSaved) || res.headersSent) return next(error)
+  if (!(error instanceof NotSaved) || res.headersSent || res.locals.failure) return next(error)
   res.status(503).json({ error: error.message, code: error.code })
 }
 
@@ -63,5 +74,5 @@ export function sendRenderFailure(res: express.Response, error: unknown, fallbac
     return res.status(503).json({ error: error.message })
   }
   reportError(error, { where: 'render', req: res.req })
-  return res.status(500).json({ error: error instanceof Error ? error.message : fallback })
+  return res.status(500).json({ error: messageOf(error, fallback) })
 }

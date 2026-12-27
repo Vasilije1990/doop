@@ -4,7 +4,8 @@ import { MAX_AGENT_WEBHOOKS_PER_CANVAS, WEBHOOK_EVENTS } from '../../../shared/w
 import type { Canvas } from '../../../shared/types.ts'
 import { hasDurableCanvasAccess } from '../../access.ts'
 import { captureFeature } from '../../featureEvents.ts'
-import { WebhookInputError, createWebhook, deleteWebhook, listCanvasWebhooks, testWebhook } from '../../webhooks.ts'
+import { InputError } from '../../inputError.ts'
+import { createWebhook, deleteWebhook, listCanvasWebhooks, testWebhook } from '../../webhooks.ts'
 import type { ToolContext } from '../context.ts'
 import { err, text } from '../responses.ts'
 
@@ -42,7 +43,7 @@ export function registerWebhookTools(server: McpServer, ctx: ToolContext): void 
     return { canvas, userId: ownerId }
   }
   const failed = (e: unknown) => {
-    if (e instanceof WebhookInputError) return err(e.message)
+    if (e instanceof InputError) return err(e.message)
     throw e
   }
 

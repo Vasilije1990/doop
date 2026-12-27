@@ -81,10 +81,12 @@ flowchart TB
 [Bootstrap](../../server/bootstrap.ts) loads the state needed before the first request.
 [Service wiring](../../server/wiring.ts) connects canvas writes, persistence and room broadcasts.
 
-- Add HTTP handlers in [routes](../../server/routes/) and register them in [app.ts](../../server/app.ts).
-  Registration order matters. Webhooks that need raw bytes run before the JSON parser. Signed-in API routes
-  follow the [session check](../../server/middleware/session.ts). Canvas routes also use
-  [loading](../../server/middleware/canvasLoading.ts) and [role checks](../../server/middleware/canvasAccess.ts).
+- Define an `/api` route once in [shared/api](../../shared/api/route.ts): its path, query, body and answer. The
+  server checks requests against the definition, and the web app calls the route and types its answer by it. Add
+  the handler in [routes](../../server/routes/), with the [gate](../../server/middleware/gates.ts) that loads a
+  canvas and checks the caller's role, and mount the file in [app.ts](../../server/app.ts). Registration order
+  matters. Webhooks that need raw bytes run before the JSON parser. Signed-in API routes follow the
+  [session check](../../server/middleware/session.ts).
 - Code that works on a canvas does not check where it is kept. Writes go through
   [canvasWrites.ts](../../server/canvasWrites.ts); loading and saving go through the canvas's
   [backend](../../server/canvasBackend.ts), which is [Postgres](../../server/postgresBackend.ts) or

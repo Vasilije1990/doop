@@ -1,6 +1,7 @@
 import type express from 'express'
 import type { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { IntegrationsStatus } from '../shared/api/integrations.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
 import type { CanvasRole } from '../shared/canvasRole.ts'
 import type { PullStep, SlackStep, LinearStep, WatchTrigger } from '../shared/automations.ts'
@@ -48,7 +49,10 @@ export interface McpToolResult {
 /** Handed to an extension's connect routes.
  *  @public */
 export interface ConnectRouteHelpers {
-  /** answer with the whole Integrations status object — what the page shows */
+  /** the whole Integrations status object, as the page shows it: what connecting and
+   *  disconnecting answer */
+  statusFor(userId: string): Promise<IntegrationsStatus>
+  /** answer with it, from a route written by hand */
   respondWithStatus(req: express.Request, res: express.Response): Promise<void>
 }
 

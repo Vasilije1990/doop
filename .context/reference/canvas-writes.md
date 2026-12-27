@@ -58,11 +58,12 @@ page: [INDEX.md](INDEX.md).
   the write, and only then does the caller change memory and tell the room. One that fails is reported under `where`
   and rejects with `NotSaved` ("Couldn't save that change. Try again."): over REST a 503 with `code: 'not_saved'` (the
   `notSaved` handler in `server/middleware/errors.ts`, import routes included; no `Retry-After`, which would make the
-  browser send it again), to an agent the same sentence as its tool call's error, over MCP and in a Doop Agent run. It
-  comes last in its operation: the journal undoes memory, not a stored row. Shutdown and `settleWrites` wait for it.
-  Billing and the names of folders and groups use it, and access writes through `accessWrite`, whose
-  `AccessNotSaved` keeps the code `access_not_saved` ([accounts-and-billing.md](accounts-and-billing.md)).
-  Tests: `notSaved.test.ts`, `routeRejections.test.ts`, `sharedToolHandlers.test.ts`.
+  browser send it again; a route defined with a `failure` text answers a 500 with that), to an agent the same sentence
+  as its tool call's error, over MCP and in a Doop Agent run. It comes last in its operation: the journal undoes
+  memory, not a stored row. Shutdown and `settleWrites` wait for it.
+  Billing and the names of folders and groups use it, and access writes through `accessWrite`, whose `AccessNotSaved`
+  keeps the code `access_not_saved` ([accounts-and-billing.md](accounts-and-billing.md)). Tests: `notSaved.test.ts`,
+  `routeRejections.test.ts`, `sharedToolHandlers.test.ts`.
 - Canvas writes (`server/canvasWrites.ts`): a frame's
   HTML and metadata are written through one entry, `runCanvasWrite(canvasId, command)`, which first takes
   every U+0000 out of the command's strings (`shared/nulBytes.ts`: Postgres stores none, so a frame holding
@@ -114,9 +115,9 @@ page: [INDEX.md](INDEX.md).
   `runImportWrite` is a savepoint of the request or tool call it runs in, else an operation of
   its own. `landImportFrame` (a website's pages, Meta) makes each frame its own unit and
   answers a refused one as that frame's failure, so pages already landed stay; only a spent work
-  budget inside a request or tool call rejects. The REST import routes have no catch of their
-  own: any failure goes to `importRefusal`, which undoes the request and answers the JSON 400
-  they always did (422 for a work budget). Where one function both fetches and writes (MCP
+  budget inside a request or tool call rejects. The REST import routes answer any failure with
+  `refuseImport`, which undoes the request and is the JSON 400 they always gave (422 for a work
+  budget). Where one function both fetches and writes (MCP
   `import_webpage`, the PostHog pull,
   `/ingest`), a write's rejection is marked (`isImportWriteFailure`) so the import's own catch
   passes it on. The GitHub review round fetches inside its catch and writes outside it. Comment anchoring stamps through
