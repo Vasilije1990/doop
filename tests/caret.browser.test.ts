@@ -11,6 +11,7 @@ declare global {
 }
 
 const LONG = 'word '.repeat(2500)
+const LIST = 'Tea<br>Milk<br>'.repeat(600)
 
 /* Somebody else changes a text that is open for typing: what is typed next has to go where the person had the caret.
    It is written | here, and what is selected stands in [ ]. */
@@ -123,6 +124,7 @@ describe.skipIf(!findBrowserPath())('the caret in a text that somebody else chan
       'Espresso 30<br>Coffee 15<br>Tea 25|',
     ],
     ['in the one that changes of two that said the same', 'Tea<br>Tea|', 'Tea<br>Green tea', 'Tea<br>Green tea|'],
+    ['in a very long list', `${LIST}Te|a<br>${LIST}`, `New<br>${LIST}Tea<br>${LIST}`, `New<br>${LIST}Te|a<br>${LIST}`],
     ['in a very long line', `${LONG}|${LONG}`, `${LONG}${LONG}!`, `${LONG}|${LONG}!`],
     [
       'in a very long line that changes on both sides',
@@ -176,6 +178,7 @@ describe.skipIf(!findBrowserPath())('the caret in a text that somebody else chan
     ['a word, and nothing put beside it', 'Big [sale] now', 'Big new sale now', 'Big new [sale] now'],
     ['a word up to the next', 'Big [sale] now', 'Big sale only now', 'Big [sale] only now'],
     ['a word of a very long line', `${LONG}[sale] ${LONG}`, `${LONG}new sale ${LONG}`, `${LONG}new [sale] ${LONG}`],
+    ['the last word of a very long line', `${LONG}[sale]`, `${LONG}new sale`, `${LONG}new [sale]`],
     ['a word in a line that is split', 'Hello [wor]ld', 'Hello<br>big world', 'Hello<br>big [wor]ld'],
     ['what is there instead of a word', 'Big [sale] now', 'Big offer now', 'Big [offer] now'],
     ['nothing, when a word is gone with what was beside it', 'Big [sale] now', 'Big offer', 'Big offer|'],

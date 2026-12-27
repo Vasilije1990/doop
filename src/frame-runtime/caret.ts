@@ -114,12 +114,6 @@ function followed(at: number, was: string, now: string, begins: boolean): Found 
     if (inLine === from.length) return { at: start + to.length, isSure: found !== undefined }
   }
   if (from === to) return { at: start + inLine, isSure: true }
-  /* all that stands on one side of it is as it was: certain only if that is a lot */
-  const [front, rest] = [from.slice(0, inLine), from.slice(inLine)]
-  const isFront = front.length > REACH && to.startsWith(front)
-  const isRest = rest.length > REACH && to.endsWith(rest)
-  if (isRest && (isAfter || !isFront)) return { at: start + to.length - rest.length, isSure: true }
-  if (isFront) return { at: start + inLine, isSure: true }
   const places = placesOf(from, inLine, to)
   const [before, behind] = [places[inLine - 1], places[inLine]]
   const beside = before === undefined || (isAfter && behind !== undefined) ? behind : before + 1
@@ -137,7 +131,7 @@ const startOf = (lines: string[], line: number) => lines.slice(0, line).reduce((
 function lineOf(line: number, character: number, lines: string[], linesNow: string[]): number | undefined {
   /* a text's start and end are where they were, which tells lines that say the same apart */
   const framed = (all: string[]) => ['\n', ...all, '\n']
-  const unchanged = aligned(framed(lines), framed(linesNow))
+  const unchanged = aligned(framed(lines), framed(linesNow), line + 1)
     .slice(1, -1)
     .map((place) => place && place - 1)
   if (unchanged[line] !== undefined) return unchanged[line]
@@ -158,36 +152,51 @@ function lineOf(line: number, character: number, lines: string[], linesNow: stri
 /** Where the characters of a line around one of them are in what is there now, by their number in the line. One that
  *  stands alone there, neither beside another nor at an end of a line, may be the same by chance. */
 function placesOf(line: string, character: number, now: string): (number | undefined)[] {
-  const reach = Math.min(REACH, Math.floor(MOST_COMPARED / 2 / (now.length + 3)))
-  const first = Math.max(0, character - reach)
-  const found = aligned(`\n${line}\n`.slice(first, character + reach), `\n${now}\n`)
-  return Array.from(line.split(''), (_, index) => {
-    const at = index + 1 - first
-    const place = found[at]
+  const found = aligned(`\n${line}\n`, `\n${now}\n`, character + 1, REACH)
+  return Array.from({ length: line.length }, (_, index) => {
+    const place = found[index + 1]
     if (place === undefined) return undefined
-    return found[at - 1] === place - 1 || found[at + 1] === place + 1 ? place - 1 : undefined
+    return found[index] === place - 1 || found[index + 2] === place + 1 ? place - 1 : undefined
   })
 }
 
-/** Where the parts of one, its lines or characters, are in the other: along the stretch that the two have most of in the
- *  same order, whatever was put in, taken out or changed on the way (Smith and Waterman's local alignment). */
-function aligned(one: ArrayLike<string>, other: ArrayLike<string>): (number | undefined)[] {
-  const found: (number | undefined)[] = Array(one.length).fill(undefined)
-  const width = other.length + 1
-  if (one.length * width > MOST_COMPARED) return found
-  const scores = new Uint16Array((one.length + 1) * width)
+/** Where the parts of one, its lines or characters, are in the other. What both begin or end with is where it was, but
+ *  for the last of it: that much may be the same by chance. The rest is found around the part `near`: along the stretch
+ *  that the two have most of in the same order, whatever was put in, taken out or changed on the way (Smith and
+ *  Waterman's local alignment). */
+function aligned(
+  one: ArrayLike<string>,
+  other: ArrayLike<string>,
+  near: number,
+  reach = Infinity,
+): (number | undefined)[] {
+  const further = other.length - one.length
+  const shorter = Math.min(one.length, other.length)
+  let start = 0
+  while (start < shorter && one[start] === other[start]) start++
+  let end = one.length
+  while (end > one.length - shorter + start && one[end - 1] === other[end - 1 + further]) end--
+  start = Math.max(0, start - REACH)
+  end = Math.min(one.length, end + REACH)
+  const found = Array.from({ length: one.length }, (_, i) => (i < start ? i : i < end ? undefined : i + further))
+
+  const width = end + further - start + 1
+  const rows = Math.min(reach, Math.floor(MOST_COMPARED / 2 / width))
+  const first = Math.max(start, near - rows)
+  const height = Math.max(0, Math.min(end, near + rows) - first)
+  const scores = new Uint16Array((height + 1) * width)
   let best = 0
-  for (let i = 0; i < one.length; i++) {
-    const part = one[i]
-    for (let j = 0; j < other.length; j++) {
+  for (let i = 0; i < height; i++) {
+    const part = one[first + i]
+    for (let j = 0; j < width - 1; j++) {
       const at = (i + 1) * width + j + 1
-      const both = scores[at - width - 1]! + (part === other[j] ? 4 : -1)
+      const both = scores[at - width - 1]! + (part === other[start + j] ? 4 : -1)
       scores[at] = Math.max(0, both, scores[at - width]! - 1, scores[at - 1]! - 1)
       if (scores[at]! > scores[best]!) best = at
     }
   }
   for (let at = best; scores[at];) {
-    const [i, j] = [Math.floor(at / width) - 1, (at % width) - 1]
+    const [i, j] = [first + Math.floor(at / width) - 1, start + (at % width) - 1]
     if (scores[at] === scores[at - 1]! - 1) at--
     else if (scores[at] === scores[at - width]! - 1) at -= width
     else {
