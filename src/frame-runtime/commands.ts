@@ -53,18 +53,30 @@ import {
   styleSavePending,
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
+import { clearTimeout, setTimeout } from './timers'
 import type { Rect } from './types'
 import type { InspectedLayer } from '../lib/frameBridge'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { elementPath } from '../../shared/elementPath'
 
-/** the document's look changed outside a render: the editor refreshes what it measured */
+const LOADS_SETTLE_MS = 100
+let loadTimer = 0
+
+/** the document's look changed: the editor refreshes what it measured */
 function notifyFrameUpdated(): void {
+  clearTimeout(loadTimer)
   postToEditor({ type: 'doop:frame-updated' })
 }
 
+/* The editor then asks about every element it outlines or pins, so a page of
+   images that come in one after the other is told of once. */
+function notifyLoaded(): void {
+  clearTimeout(loadTimer)
+  loadTimer = setTimeout(notifyFrameUpdated, LOADS_SETTLE_MS)
+}
+
 export function installFrameUpdates(): void {
-  document.fonts.addEventListener('loadingdone', notifyFrameUpdated)
+  document.fonts.addEventListener('loadingdone', notifyLoaded)
   /* A linked sheet can declare unused faces without loading any font files.
      Capture its non-bubbling load event, including links added by later renders. */
   document.addEventListener(
@@ -75,7 +87,7 @@ export function installFrameUpdates(): void {
         el &&
         (el.tagName === 'IMG' || (el.tagName === 'LINK' && (el as HTMLLinkElement).relList.contains('stylesheet')))
       )
-        notifyFrameUpdated()
+        notifyLoaded()
     },
     true,
   )
