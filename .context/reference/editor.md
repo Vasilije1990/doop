@@ -66,12 +66,16 @@ page: [INDEX.md](INDEX.md).
   version is taken, and the same characters stay selected in it. If both changed it at once, the person's version is
   sent again without `was`, and a notice says that it was kept. An agent's edit of most of the frame, which is played
   back otherwise, is shown at once while somebody types there.
+  What the canvas keeps on a layer's own tag (its lock, its name, whether it is hidden, its interactions) is never part
+  of what is typed: the server, the editor and the runtime each leave those marks as the frame has them
+  (`shared/layerMarks.ts`), through an undo too.
   The text is closed when a newer document does not have it, has it twice, or has it locked, hidden or in a component
   instance. Nothing is selected then, so that ⌫ deletes no layer and no frame, and a notice says so if typed words were
   lost with it. The click that opened a text counts once more if nothing was typed and the same text stands there.
   Some texts are saved with their whole document, as every other edit is: one in or holding a component instance, one
   that shares its id with another element, one whose markup says something else when it is read by itself (a list in a
-  button in a `<p>`), and the first one after a save that failed, whose change the server has not got.
+  button in a `<p>`), one with a file written out in it (an image dragged in from another page, which the server puts an
+  address in place of), and the first one after a save that failed, whose change the server has not got.
   `src/lib/saveTurns.ts` keeps the saves in the order they were made: an element's waits for the answer to the one
   before it, and goes out at once when the page is left (`src/lib/leaving.ts`).
   Undo and redo (`element` entries in `history/entries.ts`) send what the element says now as `was`: once it says

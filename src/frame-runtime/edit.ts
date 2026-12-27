@@ -19,6 +19,7 @@ import {
 import { applyCursor } from './sheets'
 import { normalizeTextParagraph, paragraphStyleDiff, prepareText } from './paragraphs'
 import { activeEl, editing, forgetTextRange, postTextState, setActiveElement, setEditing } from './textSelection'
+import { takeMarks } from '../lib/markup'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { elementIdSelector, isElementId, newElementId } from '../../shared/elementId'
 
@@ -145,7 +146,8 @@ function characterAt(text: Element, count: number): [Node, number] {
 }
 
 /** Show a newer document, which holds this runtime's edits up to `edit`; `shown` tells the editor. The open text stays
- *  as it is here, typing and caret included, unless all of it was saved and somebody else has changed it since. */
+ *  as it is here, typing and caret included, unless all of it was saved and somebody else has changed it since. The
+ *  marks of its layer are always those of the newer document: it is closed once that has it locked or hidden. */
 export function showDocument(doc: Document, edit: number | undefined, shown: () => void): void {
   const text = activeEl
   if (!text) {
@@ -156,6 +158,7 @@ export function showDocument(doc: Document, edit: number | undefined, shown: () 
   let there = openTextIn(doc)
   if (!there) return showWithoutText(text, doc, shown)
   const { id, said } = savedText!
+  for (const here of [text, said]) takeMarks(here, there)
   const changed = holdsAllEdits(edit) && !there.isEqualNode(said)
   if (changed) {
     saveTextAs(id, there)

@@ -520,3 +520,35 @@ it('leaves a text alone that somebody has changed since, here or on the server',
   expect(notice()).toBe('This text has changed since, so that step can’t be undone.')
   expect(body(server.html)).toBe('<h1>Winter sale</h1><p>From $10</p>')
 })
+
+it('leaves a mark that somebody has set on the text as it is, here or on the server, through an undo too', async () => {
+  begin()
+  open(HEADLINE, 'head01')
+  type('head01', '<h1 data-doop-id="head01">Summer</h1>')
+  await settled()
+  /* not read here yet */
+  theyChange('data-doop-id="head01"', 'data-doop-id="head01" data-doop-locked="true"')
+  type('head01', '<h1 data-doop-id="head01">Summer sale</h1>', true)
+  await settled()
+  expect(server.html).toContain('<h1 data-doop-id="head01" data-doop-locked="true">Summer sale</h1>')
+  delivered()
+  type('head01', '<h1 data-doop-id="head01">Summer sale!</h1>', true)
+  expect(frame().html).toContain('<h1 data-doop-id="head01" data-doop-locked="true">Summer sale!</h1>')
+  await settled()
+  await undo()
+  expect(server.html).toContain('<h1 data-doop-id="head01" data-doop-locked="true">Summer sale</h1>')
+  expect(requests.filter((request) => !request.endsWith(' 200'))).toEqual([])
+  expect(notice()).toBeUndefined()
+})
+
+it('has a text with a file in it saved with its document, which brings the file to the server', async () => {
+  const image = '<img src="data:image/png;base64,iVBORw0KGgo=">'
+  begin()
+  open(HEADLINE, 'head01')
+  await settled()
+  expect(type('head01', `<h1 data-doop-id="head01">Launch ${image}</h1>`)).toBe('whole')
+  /* and one it is taken out of, for the undo that puts it back */
+  useStore.getState().patchFrameLocal('frame-1', { html: shown })
+  expect(type('head01', '<h1 data-doop-id="head01">Launch</h1>')).toBe('whole')
+  expect(requests).toEqual(['name 200'])
+})

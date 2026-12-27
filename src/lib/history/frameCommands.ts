@@ -15,6 +15,7 @@ import {
   elementName,
   rewriteElement,
   sameBody,
+  sameText,
   setElementName,
   stampElement,
 } from '../layers'
@@ -196,7 +197,7 @@ export async function applyElement(e: Command<'element'>, direction: Direction) 
     element.unnamed = { selector: named.selector, version: frame.updatedAt }
   }
   const change = rewriteElement(source, elementId, html)
-  if (typeof change === 'string' || change.before !== was) return changedSince(direction)
+  if (typeof change === 'string' || !sameText(change.before, was)) return changedSince(direction)
   useStore.getState().patchFrameLocal(frameId, { html: change.html })
   try {
     await saveElement(element, { html, was })

@@ -326,6 +326,64 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     await expect.poll(saved).toEqual(['Price 100'])
   })
 
+  describe('a text that an agent locks while words typed in it are not saved yet', () => {
+    const LOCK = ' data-doop-locked="true"'
+    async function lockHeadline() {
+      const [tag] = /<p[^>]*>(?=Summer)/.exec(await heldHtml())!
+      await agent('edit_frame_html', { old_str: tag, new_str: tag.replace('>', `${LOCK}>`) })
+    }
+    const isTold = () => page.evaluate(() => document.body.textContent.includes('Your version was kept'))
+
+    it('is closed, and keeps the lock and the words', async () => {
+      await openCanvas()
+      const doc = await openHeadline()
+      await page.keyboard.type('Summer')
+      await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+      await lockHeadline()
+      /* no pause in which it would be saved */
+      while ((await openedText(doc)) !== undefined) await page.keyboard.type('!')
+      await expect.poll(heldHtml).toMatch(/Summer!+</)
+      expect(await heldHtml()).toContain(LOCK)
+      expect(await isTold()).toBe(false)
+    })
+
+    it('keeps the lock also where the browser has not heard of it', async () => {
+      await openCanvas()
+      const doc = await openHeadline()
+      await page.keyboard.type('Summer')
+      await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+      const arrive = hold(READS)
+      await page.keyboard.type(' sale')
+      await lockHeadline()
+      await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+      expect(await heldHtml()).toContain(LOCK)
+      expect(await openedText(doc)).toBe('Summer sale')
+      arrive()
+      await doc.waitForFunction(() => !document.querySelector('[contenteditable]'))
+      expect(await heldHtml()).toContain(LOCK)
+      expect(await isTold()).toBe(false)
+    })
+  })
+
+  it('takes back an image dragged into a text from another page', async () => {
+    const PNG =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    const devtools = await page.createCDPSession()
+    const data = { items: [{ mimeType: 'text/html', data: `<img src="${PNG}">` }], dragOperationsMask: 1 }
+    const point = await at(120, 62)
+    for (const type of ['dragEnter', 'dragOver', 'drop'] as const)
+      await devtools.send('Input.dispatchDragEvent', { type, ...point, data })
+    /* as a file of the canvas */
+    await expect.poll(savedHtml).toMatch(/<img src="[^"]*\/a\/[\w-]+\.png">/)
+    await endEdit()
+    await undo()
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+  })
+
   it('styles a layer during a text edit in the stylesheet an agent has changed meanwhile', async () => {
     const css = (color: string) => `<style>p { color: ${color} }</style>`
     const price = `<p id="price" style="${TEXT}">`

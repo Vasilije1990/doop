@@ -223,10 +223,13 @@ describe('what is typed in it', () => {
     expect((await now()).html).toContain('<h1 data-doop-id="title0">Headline</h1>')
   })
 
-  it('keeps a dropped image as a file of the canvas', async () => {
+  it('leaves the lock and the name that somebody else has given the text', async () => {
     await open()
-    expect((await type(`<h1>Sale <img src="${PNG}"></h1>`)).status).toBe(200)
-    expect((await now()).html).toMatch(/<h1 data-doop-id="title0">Sale <img src="[^"]*\/a\/[\w-]+\.png"><\/h1>/)
+    const marked = (await now()).html.replace('"title0"', '"title0" data-doop-locked="true" data-doop-name="Hero"')
+    expect((await bob.patch(`/api/frames/${frame.id}`, { html: marked, ...from(bob) })).status).toBe(200)
+    const [html, was] = ['<h1 data-doop-id="title0">Sale</h1>', '<h1 data-doop-id="title0">Headline</h1>']
+    expect((await ada.patch(element('title0'), { html, was, ...from(ada) })).status).toBe(200)
+    expect((await now()).html).toBe(marked.replace('Headline', 'Sale'))
   })
 })
 
@@ -245,6 +248,12 @@ describe('refusals', () => {
     expect((await now()).html).not.toContain('data-doop-webfonts')
     expect((await ada.patch(element('title0'), { html: set, was: plain, ...from(ada) })).status).toBe(200)
     expect((await now()).html).toMatch(/<link[^>]+data-doop-webfonts[^>]*>/)
+  })
+
+  it('takes no file with a text: those come with the whole document', async () => {
+    await open()
+    expect((await type(`<h1>Sale <img src="${PNG}"></h1>`)).status).toBe(422)
+    expect((await now()).html).toContain('Headline')
   })
 
   it('takes nothing from somebody who may only look', async () => {

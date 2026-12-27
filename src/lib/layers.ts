@@ -1,7 +1,7 @@
 import type { WireComponentDef } from '../../shared/components'
 import { elementIdSelector, newElementId } from '../../shared/elementId'
 import { holdsPlaced } from './groupLayout'
-import { markupOf } from './markup'
+import { markupOf, takeMarks } from './markup'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /**
@@ -394,19 +394,21 @@ export function sameDocument(a: string, b: string): boolean {
   return a === b || readDocument(a).documentElement.isEqualNode(readDocument(b).documentElement)
 }
 
-/** Whether both read as the same element, however each is written. */
-export function sameElement(a: string, b: string): boolean {
-  const read = (markup: string) => {
-    const holder = document.createElement('template')
-    holder.innerHTML = markup
-    return holder.content
-  }
-  return a === b || read(a).isEqualNode(read(b))
+/** Whether both read as the same text, however each is written and whatever marks its layer had (shared/layerMarks.ts). */
+export function sameText(a: string, b: string): boolean {
+  if (a === b) return true
+  const [one, other] = [document.createElement('template'), document.createElement('template')]
+  one.innerHTML = a
+  other.innerHTML = b
+  const [text, layer] = [one.content.firstElementChild, other.content.firstElementChild]
+  if (text && layer) takeMarks(text, layer)
+  return one.content.isEqualNode(other.content)
 }
 
-/** The frame's HTML with the element that carries this `data-doop-id` written as `markup`, its own tag included, and
- *  what it said `before` and says `after` (shared/elementEdit.ts is the server's side). Otherwise why it could not be:
- *  no element carries the id, or several do; the markup does not read as that one element there. */
+/** The frame's HTML with the element that carries this `data-doop-id` written as `markup`, its own tag included but for
+ *  the marks of its layer, and what it said `before` and says `after` (shared/elementEdit.ts is the server's side).
+ *  Otherwise why it could not be: no element carries the id, or several do; the markup does not read as that one element
+ *  there. */
 export function rewriteElement(
   html: string,
   id: string,
@@ -420,6 +422,7 @@ export function rewriteElement(
   const written = holder.firstElementChild
   if (!written || holder.childNodes.length > 1 || written.querySelector(elementIdSelector(id))) return 'malformed'
   written.setAttribute(DOOP_ATTR.id, id)
+  takeMarks(written, el)
   const [before, after] = [markupOf(el), markupOf(written)]
   el.replaceWith(written)
   const now = serialize(doc)

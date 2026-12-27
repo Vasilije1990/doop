@@ -58,6 +58,7 @@ import { appendWithWorker, settleWithWorker, type InlineChunk } from './frameStr
 import { inOrder, writesAhead } from './frameChange/order.ts'
 import { onlyInPlace } from './frameChange/place.ts'
 import { frameAssets, INLINE_REFUSAL } from './frameAssets.ts'
+import { refuseWhileTyping } from './frameInUse.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 import { componentReuseNotes } from './reuseNotes.ts'
 import * as propagation from './propagation.ts'
@@ -169,7 +170,6 @@ export type EditElementCommand = ElementChange & {
   type: 'edit-element'
   frameId: string
   actor: Actor
-  uploaderId?: string
 }
 
 /** Rename, move, resize, turn or (un)lock a frame, or move it to another page
@@ -892,10 +892,6 @@ export function runCanvasWrite<const C extends CanvasWrite>(
       const pending = prepareFrameWrite(canvasId, command, writer === 'actor')
       if (pending) return pending as Promise<CanvasWriteResult<C>>
     }
-    if (command.type === 'edit-element') {
-      const pending = storeElementFiles(canvasId, command)
-      if (pending) return pending as Promise<CanvasWriteResult<C>>
-    }
     /* canvas-actors: a canvas kept in an actor is written there, once a new one's seed is in,
        and memory is fed from what it committed (server/actorHost.ts); the
        answer is the local host's, read after */
@@ -996,15 +992,6 @@ function prepareFrameWrite(canvasId: string, command: CreateFrameCommand | Write
   return save().then(() => runCanvasWrite(canvasId, { ...command, patch, ifUpdatedAt, inline: undefined }))
 }
 
-/** Images and fonts dropped into a text are stored before it is written, as those of a whole document are. */
-function storeElementFiles(canvasId: string, command: EditElementCommand) {
-  const frame = store.getFrame(command.frameId)
-  const assets = frame && frameAssets(canvasId, command.html, () => storedHtmlOf(frame), { keep: true })
-  return assets
-    ?.save(command.actor.name, command.uploaderId)
-    .then(() => runCanvasWrite(canvasId, { ...command, html: assets.html }))
-}
-
 /** Component and instance commands can put markup, CSS and prop values
  * straight into frames without submitting a whole document. */
 function checkComponentFiles(canvasId: string, command: CanvasWrite) {
@@ -1025,8 +1012,17 @@ function checkComponentFiles(canvasId: string, command: CanvasWrite) {
   }
 }
 
+/** Whether an agent puts a design of its own in place of the frame's. */
+function replacesDesign(command: CanvasWrite): boolean {
+  if (command.type === 'write-frame') return !!command.replace
+  return command.type === 'append-frame-html' && !!command.start && command.actor.kind === 'agent'
+}
+
 /** What the caller asserts, checked as the write starts: the frame is on `canvasId`, and still
- *  at `ifUpdatedAt`. A frame that is not there is the handler's to answer, as before. */
+ *  at `ifUpdatedAt`. A frame that is not there is the handler's to answer, as before.
+ *
+ *  Nor is a design replaced while somebody types in it. Opening a text changes nothing in the
+ *  frame, so a document worked out meanwhile still fits it: this is checked again as it lands. */
 function checkCommand(canvasId: string, command: CanvasWrite) {
   checkComponentFiles(canvasId, command)
   if (command.type === 'change-instances') {
@@ -1041,6 +1037,10 @@ function checkCommand(canvasId: string, command: CanvasWrite) {
   const frame = store.getFrame(command.frameId)
   if (!frame) return
   if (frame.canvasId !== canvasId) throw new CanvasMismatchError(canvasId, command.frameId)
+  if (replacesDesign(command)) refuseWhileTyping(frame)
+  /* the editor sends a text that has a file in it with its whole document */
+  if (command.type === 'edit-element' && newInlineData(command.html, () => storedHtmlOf(frame)).length)
+    throw new WriteRefusedError(INLINE_REFUSAL)
   const version = 'ifUpdatedAt' in command ? command.ifUpdatedAt : undefined
   if (version === undefined || version === frame.updatedAt) return
   /* a browser reads from the canvas's actor, which can be ahead of the frame here: it checks the version itself */
@@ -1061,7 +1061,7 @@ function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCom
     requireFeeder(canvasId, 'a write that waited its turn')
     const version = frame.updatedAt
     if (version !== submitted && version !== lastBrowserSave.get(frame)) throw new FrameVersionConflict(frame)
-    const overtaken = () => {
+    const check = () => {
       if (frame.updatedAt !== version) throw new FrameVersionConflict(frame)
     }
     const assets = command.patch.html
@@ -1074,7 +1074,7 @@ function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCom
         { ...command, patch },
         (preparedEdit) => {
           if (store.getFrame(frameId) !== frame) return undefined
-          overtaken()
+          check()
           const canvas = store.getCanvas(canvasId)
           if (!canvas || (patch.pageId !== undefined && !canvasPages(canvas).some((page) => page.id === patch.pageId)))
             return undefined
@@ -1082,7 +1082,7 @@ function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCom
           if (saved) lastBrowserSave.set(frame, saved.updatedAt)
           return saved
         },
-        { overtaken },
+        { check },
       )
     return assets ? assets.save(actor.name, command.uploaderId).then(save) : save()
   })
@@ -1100,7 +1100,7 @@ function saveLocally(canvasId: string, command: WriteFrameCommand): SavedFrame |
     return refused ? { ok: false as const, inline: refused } : save()
   }
   if (!frame) return here()
-  return saveWithWorker(frame, command, save, { here, overtaken: () => checkCommand(canvasId, command) })
+  return saveWithWorker(frame, command, save, { here, check: () => checkCommand(canvasId, command) })
 }
 
 /** The find-and-replace, the inline-data check on its result and the write, in the order the
@@ -1196,7 +1196,7 @@ function appendLocally(command: AppendFrameHtmlCommand): AppendFrameHtmlResult |
   return appendWithWorker(frame, command, {
     here: () => appendInline(command),
     refused: (found) => chunkRefusal(found, command.inline),
-    overtaken: () => checkCommand(canvasId, command),
+    check: () => checkCommand(canvasId, command),
   })
 }
 

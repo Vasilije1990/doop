@@ -51,8 +51,8 @@ interface Rewrite<Result> {
   commit: (edit: PreparedEdit) => Result
   refused: (why: Refused) => Result
   gone: () => Result
-  /** throws where the write must not be made over a newer frame */
-  overtaken?: () => void
+  /** throws where the write must not be made to the frame as it is by now */
+  check?: () => void
 }
 
 /** The frame as saved, why it was not, or nothing where there is no such frame or canvas. */
@@ -63,7 +63,7 @@ export function saveWithWorker(
   frame: Frame,
   command: WriteFrameCommand,
   commit: (edit?: PreparedEdit) => Frame | undefined,
-  { here = commit, overtaken }: { here?: () => SavedFrame; overtaken?: () => void } = {},
+  { here = commit, check }: { here?: () => SavedFrame; check?: () => void } = {},
 ): SavedFrame | Promise<SavedFrame> {
   const { patch, actor, inline, browser, replace } = command
   if (patch.html === undefined) return commit()
@@ -78,7 +78,7 @@ export function saveWithWorker(
     commit,
     refused: (why) => inlineRefusal(why, inline),
     gone: () => undefined,
-    overtaken,
+    check,
   })
 }
 
@@ -176,10 +176,12 @@ function rewrite<Result>(write: Rewrite<Result>): Result | Promise<Result> {
     complete: ({ needs }, input) => needs && answered(input, needs),
     commit({ edited }) {
       if (!edited) throw new Error('A frame edit was committed before it was complete')
-      return edited.ok ? write.commit(edited) : write.refused(edited)
+      if (!edited.ok) return write.refused(edited)
+      write.check?.()
+      return write.commit(edited)
     },
     gone: write.gone,
-    overtaken: write.overtaken,
+    overtaken: write.check,
   })
 }
 

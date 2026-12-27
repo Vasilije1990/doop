@@ -39,6 +39,18 @@ describe.skipIf(!findBrowserPath())('one element rewritten in the browser', () =
     ['spaces and line ends', '<pre data-doop-id="text01">a</pre>', '<pre>\n\n b\u00a0 </pre>'],
     ['a blank line at its start', '<pre data-doop-id="text01">\n\none</pre><p>10</p>', '<pre>\n\ntwo</pre>'],
     ['no blank line any more', '<textarea data-doop-id="text01">\n\none</textarea>', '<textarea>one</textarea>'],
+    ['a lock somebody has set meanwhile', '<p data-doop-locked="true" data-doop-id="text01">10</p>', '<p>20</p>'],
+    [
+      'a name somebody has changed meanwhile',
+      '<p data-doop-id="text01" data-doop-name="A">10</p>',
+      '<p data-doop-name="B">20</p>',
+    ],
+    ['a lock somebody has taken off meanwhile', '<p data-doop-id="text01">10</p>', '<p data-doop-locked="true">20</p>'],
+    [
+      'a layer somebody has hidden meanwhile',
+      '<p data-doop-id="text01" style="color: red; display: none !important;" data-doop-hidden="true">10</p>',
+      '<p style="color: blue;">20</p>',
+    ],
     ['what an open tag reaches past it', '<p data-doop-id="text01"><b>Sale</p><p>10</p>', '<p>Off</p>'],
     [
       'what a browser moves out of a table',

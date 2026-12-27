@@ -7,6 +7,7 @@ import {
 } from 'parse5'
 import { DOOP_ATTR } from './doopAttrs.ts'
 import { elementsWithId, PARSE5, type StampParsers } from './elementIds.ts'
+import { keptMarks } from './layerMarks.ts'
 
 /**
  * One element of a frame given new markup, everything around it left as it is written: how a text someone types is
@@ -16,9 +17,9 @@ import { elementsWithId, PARSE5, type StampParsers } from './elementIds.ts'
 export interface ElementChange {
   /** its `data-doop-id`, which it keeps whatever `html` says */
   element: string
-  /** its whole markup, its own tag included */
+  /** its whole markup, its own tag included; the marks of its layer stay as they are in the frame (layerMarks.ts) */
   html: string
-  /** the markup it must still have; left out, whatever it has is replaced */
+  /** the markup it must still have, but for those marks; left out, whatever it has is replaced */
   was?: string
 }
 
@@ -48,19 +49,24 @@ export function editElement(
   const source = found?.sourceCodeLocation
   if (!found || another || !source?.startTag || !isInBody(parent)) return left('gone')
 
-  const wanted = onlyElement(markup, parent, element, parsers)
+  /** what the frame would have there, given this markup */
+  const asLayer = (markup: string) => {
+    const text = onlyElement(markup, parent, element, parsers)
+    if (text) takeMarks(text, found)
+    return text
+  }
+  const wanted = asLayer(markup)
   if (!wanted) return left('malformed')
-  const [before, after] = [serializeOuter(found, FAITHFUL), serializeOuter(wanted, FAITHFUL)]
-  if (before === after) return left('same')
+  if (sameElement(wanted, found)) return left('same')
   if (was !== undefined) {
-    const expected = onlyElement(was, parent, element, parsers)
-    if (!expected || serializeOuter(expected, FAITHFUL) !== before) return left('changed')
+    const expected = asLayer(was)
+    if (!expected || !sameElement(expected, found)) return left('changed')
   }
 
   parent.childNodes[parent.childNodes.indexOf(found)] = wanted
   wanted.parentNode = parent
   const document = serialize(doc, FAITHFUL)
-  const spliced = html.slice(0, source.startOffset) + after + html.slice(source.endOffset)
+  const spliced = html.slice(0, source.startOffset) + serializeOuter(wanted, FAITHFUL) + html.slice(source.endOffset)
   /* Badly nested markup reaches past the element it starts in: an unclosed <b> goes on in what follows, a <div> in a
      <table> stands before it. Cutting the element out of the source would change those too, so the document is then
      written out whole. Where that reads as something else as well, the element cannot stand here (a list in a <p>). */
@@ -81,6 +87,25 @@ const FAITHFUL: SerializerOptions<Tree.DefaultTreeAdapterMap> = {
   },
 }
 const DROPS_BREAK = /^(?:pre|textarea|listing)$/
+
+/** Whether both say the same, in whatever order their own attributes are written. */
+function sameElement(a: Tree.Element, b: Tree.Element): boolean {
+  const [one, other] = [a, b].map((el) => {
+    const attrs = [...el.attrs].sort((a, b) => (a.name < b.name ? -1 : 1))
+    return serializeOuter({ ...el, attrs }, FAITHFUL)
+  })
+  return one === other
+}
+
+function takeMarks(text: Tree.Element, layer: Tree.Element) {
+  const attributes = ({ attrs }: Tree.Element) => new Map(attrs.map(({ name, value }) => [name, value]))
+  for (const [name, value] of keptMarks(attributes(text), attributes(layer))) {
+    const attr = text.attrs.find((attr) => attr.name === name)
+    if (value === null) text.attrs = text.attrs.filter((other) => other !== attr)
+    else if (attr) attr.value = value
+    else text.attrs.push({ name, value })
+  }
+}
 
 function isInBody(parent: Tree.ParentNode | null | undefined): parent is Tree.Element {
   return !!parent && 'tagName' in parent && parent.tagName !== 'html'

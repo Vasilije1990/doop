@@ -87,7 +87,8 @@ page: [INDEX.md](INDEX.md).
   rejection undoes the operation. The entry refuses a frame on another canvas than `canvasId`
   (`CanvasMismatchError`) and enforces a command's `ifUpdatedAt` as it writes
   (`FrameVersionConflict`, answered over REST as the 409 `requireFrame` gives). On an actor canvas a version newer
-  than the frame here goes on to the actor, which a browser reads from and which can be ahead. A canvas kept in an
+  than the frame here goes on to the actor, which a browser reads from and which can be ahead. It also refuses an
+  agent's new design for a frame somebody types in ([agents.md](agents.md)). A canvas kept in an
   actor has its commands sent there, a new one's once its actor is seeded ([actor-writes.md](actor-writes.md)); every other
   canvas's host is local: the actions above, which still write synchronously when called, so writes, undo and
   `afterCommit` are as before. Routed: the REST frame routes, MCP and resident frame tools,

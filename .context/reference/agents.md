@@ -211,7 +211,9 @@ page: [INDEX.md](INDEX.md).
   changed it since when. A move, a rename or a sign-off advances `updatedAt` too and refuses nothing.
   The host checks again as it writes (`ifUpdatedAt`), a stream with its first chunk, before the frame is cleared.
   While somebody types in a text of the frame, a rewrite is refused until they are done; `edit_frame_html` is not. The
-  editor says so with the room's `typing` message, which counts for 60 s (`typistIn` in `server/realtime/rooms.ts`).
+  editor says so with the room's `typing` message, which counts for 60 s (`typistIn` in `server/realtime/rooms.ts`). The
+  write boundary asks as the write starts and, since opening a text changes nothing in the frame, once more as it lands
+  (`server/frameInUse.ts`); for a canvas actor it asks as the write is sent.
   The agent API refuses a `PUT` then as well (503) and otherwise goes by `If-Match` alone. Tests:
   `frameRewrite.test.ts`, `actorStreamCommands.test.ts`, the redesign case in `overlappingEdits.browser.test.ts`.
 - Other canvases (`server/resident/toolAccess.ts`, `READS_ELSEWHERE`): a Doop Agent run writes only to its own canvas, but

@@ -51,6 +51,13 @@ const adasFrame = (html = LAUNCH) => actions.createFrame(canvasId, { name: 'Hero
 const change = (frame: Frame, from: string, to: string, actor = ada) =>
   actions.updateFrame(frame.id, { html: frame.html.replace(from, to) }, actor)
 
+/** Somebody has a text of the frame open, and their browser said so last at this time. */
+function typing(frame: Frame, at = Date.now()) {
+  const conn = { ws: {}, canvasId, presence: { name: 'Ada' }, typing: { frameId: frame.id, at } } as Conn
+  joinConnection(conn)
+  return () => leaveConnection(conn.ws)
+}
+
 describe('over MCP', () => {
   let client: Client
   beforeEach(async () => {
@@ -260,43 +267,53 @@ describe('over MCP', () => {
       })
     }
 
-    it.each([
-      ['a document', (frame: Frame, version: string) => rewrite(frame, version, { html: LARGE })],
+    const REDESIGNED = LARGE.replace('Launch', 'Redesigned')
+    describe.each([
+      ['a document', (frame: Frame, version: string) => rewrite(frame, version, { html: REDESIGNED })],
       [
         'a first chunk',
         (frame: Frame, version: string) =>
-          call('append_frame_html', { frame_id: frame.id, html_chunk: LARGE, start: true, version }),
+          call('append_frame_html', { frame_id: frame.id, html_chunk: REDESIGNED, start: true, version }),
       ],
-    ])('leaves the change that landed meanwhile: %s', async (_what, write) => {
-      const frame = adasFrame(LARGE)
-      const { version } = await read(frame)
-      meanwhile(() => change(frame, 'Launch', 'Summer sale'))
-      const refusal = await write(frame, version)
-      expect(refusal.refused).toBe(true)
-      expect(refusal.text).toContain('this frame was changed by Ada')
-      expect(frame.html.slice(0, 100)).toContain('Summer sale')
+    ])('%s', (_what, write) => {
+      it('leaves the change that landed meanwhile', async () => {
+        const frame = adasFrame(LARGE)
+        const { version } = await read(frame)
+        meanwhile(() => change(frame, 'Launch', 'Summer sale'))
+        const refusal = await write(frame, version)
+        expect(refusal.refused).toBe(true)
+        expect(refusal.text).toContain('this frame was changed by Ada')
+        expect(frame.html.slice(0, 100)).toContain('Summer sale')
+      })
+
+      it('gives way to somebody who has opened a text meanwhile, which changes nothing in the frame', async () => {
+        const frame = adasFrame(LARGE)
+        const { version } = await read(frame)
+        let stop = () => {}
+        meanwhile(() => (stop = typing(frame)))
+        const refusal = await write(frame, version)
+        stop()
+        expect(refusal).toMatchObject({ refused: true, text: expect.stringContaining('Ada is typing in this frame') })
+        expect(frame.html).toBe(LARGE)
+        expect(actions.isFrameMidStream(frame.id)).toBe(false)
+        expect((await write(frame, version)).refused).toBe(false)
+      })
     })
 
     it('goes on past a move that landed meanwhile', async () => {
       const frame = adasFrame(LARGE)
       const { version } = await read(frame)
       meanwhile(() => actions.updateFrame(frame.id, { x: 400 }, ada))
-      expect((await rewrite(frame, version, { html: LARGE.replace('Launch', 'Redesigned') })).refused).toBe(false)
+      expect((await rewrite(frame, version, { html: REDESIGNED })).refused).toBe(false)
       expect(frame).toMatchObject({ x: 400, html: expect.stringContaining('Redesigned') })
     })
   })
 
   describe('while somebody is typing in the frame', () => {
-    const typing = (frame: Frame, at: number) => {
-      const conn = { ws: {}, canvasId, presence: { name: 'Ada' }, typing: { frameId: frame.id, at } } as Conn
-      joinConnection(conn)
-      return () => leaveConnection(conn.ws)
-    }
-
     it('is refused until they are done, and small edits are not', async () => {
       const frame = adasFrame()
       const { version } = await read(frame)
-      const stop = typing(frame, Date.now())
+      const stop = typing(frame)
       const refusal = await rewrite(frame, version)
       expect(refusal).toMatchObject({ refused: true, text: expect.stringContaining('Ada is typing in this frame') })
       expect((await call('edit_frame_html', { frame_id: frame.id, old_str: '$10', new_str: '$20' })).refused).toBe(
@@ -310,7 +327,7 @@ describe('over MCP', () => {
     it('shows an edit of most of the frame at once, which is played back otherwise', async () => {
       const most = { old_str: '<h1>Launch</h1><p>From $10</p>', new_str: `<h2>${'Redesigned '.repeat(20)}</h2>` }
       const [open, closed] = [adasFrame(), adasFrame()]
-      const stop = typing(open, Date.now())
+      const stop = typing(open)
       for (const frame of [open, closed])
         expect((await call('edit_frame_html', { frame_id: frame.id, ...most })).refused).toBe(false)
       expect([open, closed].map(({ id }) => actions.isFrameStreaming(id))).toEqual([false, true])

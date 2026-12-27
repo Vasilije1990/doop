@@ -12,10 +12,9 @@ import type { ReadOptions } from './frameChange/readFrame.ts'
 import { isLargeFrame } from './frameChange/size.ts'
 import { loadedHtmlLength } from './frameHtml.ts'
 import { agentFrameAtHand } from './framePatch.ts'
+import { refuseWhileTyping } from './frameInUse.ts'
 import { readFrame } from './frameRead.ts'
 import { WORKER_THRESHOLD } from './frameThread.ts'
-import { typistIn } from './realtime/rooms.ts'
-import { RetryLaterError } from './retryLater.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 
 /**
@@ -49,21 +48,6 @@ export async function readDesign(frame: Frame, options: ReadOptions = {}) {
   return { ...design, version }
 }
 
-/** Someone has a text field of the frame open. */
-class FrameInUseError extends RetryLaterError {
-  constructor(typist: string) {
-    super(
-      `${typist} is typing in this frame, so nothing was written. Go on with something else and send this again once they have finished.`,
-    )
-    this.name = 'FrameInUseError'
-  }
-}
-
-export function refuseWhileTyping(frame: Frame) {
-  const typist = typistIn(frame)
-  if (typist !== undefined) throw new FrameInUseError(typist)
-}
-
 /** Runs `write`, which replaces the frame's HTML while the frame is still at the version it is given. Throws a
  *  `WriteRefusedError` when that would overwrite something the agent has not seen. */
 export function rewriteFrame<Result>(
@@ -72,6 +56,7 @@ export function rewriteFrame<Result>(
   write: (ifUpdatedAt: number) => Promise<Result>,
 ): Promise<Result> {
   const refuse = (now: Frame) => {
+    /* before what the agent has not seen: it would read a text that is still being typed */
     refuseWhileTyping(now)
     refuseUnseen(now, rewriter)
   }

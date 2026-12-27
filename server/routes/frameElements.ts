@@ -50,7 +50,6 @@ export function mountFrameElementRoutes(app: express.Express): void {
             html,
             was,
             actor,
-            uploaderId: req.user!.id,
           })
 
     /* by its id first: the request that gives it one may have been sent before this one, and answered since */

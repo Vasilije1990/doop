@@ -1,3 +1,4 @@
+import { newInlineData } from '../../shared/inlineData'
 import type { NamedText, TextMarkup } from '../frame-runtime/protocol'
 import { errorMessage } from './api'
 import { withUsedFonts } from './customFonts'
@@ -6,7 +7,7 @@ import { saveElement, type ElementSave, type FrameElement } from './elementSaves
 import { dropElementSteps, recordElement } from './history'
 import { isConflict } from './history/entries'
 import { t } from './i18n'
-import { rewriteElement, sameBody, sameDocument, sameElement, stampElement } from './layers'
+import { rewriteElement, sameBody, sameDocument, sameText, stampElement } from './layers'
 import { useStore } from './store'
 import { rereadFrame, sendWs } from './ws'
 
@@ -117,6 +118,9 @@ export function nameText(frameId: string, { id, selector }: Pick<NamedText, 'id'
   return edit.shown
 }
 
+/** Whether a file is written out in the markup, such as an image dragged in from another page. */
+const holdsFile = (markup: string) => newInlineData(markup).length > 0
+
 /** A text says something else now. Returns the frame's HTML with it, and the document shown with it where that is known;
  *  `whole` when it can only be saved with its document, and undefined when it is not saved. */
 export function saveText(
@@ -134,6 +138,9 @@ export function saveText(
   const change = rewriteElement(frame.html, id, markup)
   /* markup the browser reads as something else, such as a link inside a link */
   if (change === 'malformed') return 'whole'
+  /* The server puts an address in place of a file (server/frameAssets.ts): an undo of this text alone would not find it
+     as it was sent. */
+  if (typeof change === 'object' && (holdsFile(change.before) || holdsFile(change.after))) return 'whole'
   let shown: string | undefined
   if (edit) {
     edit.text = text
@@ -147,8 +154,8 @@ export function saveText(
     return { html: frame.html, shown }
   }
   const { before, after } = change
-  if (before === after) return { html: frame.html, shown }
-  if (!sameElement(was, before)) tellReplaced()
+  if (sameText(before, after)) return { html: frame.html, shown }
+  if (!sameText(was, before)) tellReplaced()
   const html = withUsedFonts(change.html)
   recordElement({ frameId, elementId: id, before, after, named: text.named }, discrete)
   useStore.getState().patchFrameLocal(frameId, { html })

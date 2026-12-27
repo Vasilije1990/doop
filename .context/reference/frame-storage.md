@@ -241,7 +241,8 @@ page: [INDEX.md](INDEX.md).
   (`keep` in `frameAssets`, `keepInline` to an actor): undo sends back what a frame held before an edit
   or a delete, which the server can't tell from new data.
   Browser streams check each chunk together with the previous tail. Component and instance
-  edits refuse new inline data, including replacements that complete a URI.
+  edits refuse new inline data, including replacements that complete a URI. So does the save of a
+  typed text (`edit-element`): the editor sends one with a file in it as a whole document.
   `LEAN_FRAMES` (MCP guide and resident prompt)
   covers the rest: big traced SVGs as uploaded `<img>`, libraries from a CDN, sample data, no icon
   sprite sheets, a poster instead of video. Fonts go in with `upload_font` (MCP: `source_url`,

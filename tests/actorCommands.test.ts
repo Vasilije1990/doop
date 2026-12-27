@@ -558,6 +558,15 @@ describe.skipIf(!!sqliteUnavailable)('a frame HTML command run by the server and
       expect(body(html)).toBe(body(before).replace(TITLE, now))
     })
 
+    it('leaves the lock and the name that somebody has given it meanwhile', async () => {
+      const marks = ' data-doop-locked="true" data-doop-name="Hero"'
+      const marked = around(TITLE.replace('>Before', `${marks}>Before`))
+      await runCanvasWrite(canvas.id, { type: 'write-frame', frameId: screen, patch: { html: marked }, actor: human })
+      const run = await edit(screen, { element: 'title0', html: TITLE.replace('Before', 'After'), was: TITLE })
+      expectSameFrame(run, screen)
+      expect(frameOf(screen).html).toContain(`<h1 data-doop-id="title0"${marks}>After</h1>`)
+    })
+
     it('writes nothing for an element that reads as asked, and says it is there', async () => {
       const version = frameOf(screen).updatedAt
       const run = await edit(screen, { element: 'title0', html: TITLE, was: '<h1>Long gone</h1>' })
