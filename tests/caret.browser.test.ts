@@ -10,6 +10,8 @@ declare global {
   }
 }
 
+const LONG = 'word '.repeat(2500)
+
 /* Somebody else changes a text that is open for typing: what is typed next has to go where the person had the caret.
    It is written | here, and what is selected stands in [ ]. */
 describe.skipIf(!findBrowserPath())('the caret in a text that somebody else changes', () => {
@@ -121,6 +123,13 @@ describe.skipIf(!findBrowserPath())('the caret in a text that somebody else chan
       'Espresso 30<br>Coffee 15<br>Tea 25|',
     ],
     ['in the one that changes of two that said the same', 'Tea<br>Tea|', 'Tea<br>Green tea', 'Tea<br>Green tea|'],
+    ['in a very long line', `${LONG}|${LONG}`, `${LONG}${LONG}!`, `${LONG}|${LONG}!`],
+    [
+      'in a very long line that changes on both sides',
+      `One ${LONG}he|re ${LONG}now`,
+      `Two ${LONG}here ${LONG}then`,
+      `Two ${LONG}he|re ${LONG}then`,
+    ],
     [
       'in a line that gets an element of its own',
       'On|e<div>Two</div>',
@@ -162,9 +171,11 @@ describe.skipIf(!findBrowserPath())('the caret in a text that somebody else chan
     ['all of its lines', '[One<br>Two]', 'Number one<br>Two and more', '[Number one<br>Two and more]'],
     ['all of a text that gets another line', '[Head]', 'Zero<br>Head<br>And more', '[Zero<br>Head<br>And more]'],
     ['two of its lines', '[One<br>Two]<br>Three', 'Zero<br>One<br>Two<br>Three', 'Zero<br>[One<br>Two]<br>Three'],
+    ['lines up to an empty one', 'One<br>T[wo<br>]<br>Three', 'One Two<br><br>Three', 'One T[wo<br>]<br>Three'],
     ['a word', 'Big [sale] now', 'A big sale now', 'A big [sale] now'],
     ['a word, and nothing put beside it', 'Big [sale] now', 'Big new sale now', 'Big new [sale] now'],
     ['a word up to the next', 'Big [sale] now', 'Big sale only now', 'Big [sale] only now'],
+    ['a word of a very long line', `${LONG}[sale] ${LONG}`, `${LONG}new sale ${LONG}`, `${LONG}new [sale] ${LONG}`],
     ['a word in a line that is split', 'Hello [wor]ld', 'Hello<br>big world', 'Hello<br>big [wor]ld'],
     ['what is there instead of a word', 'Big [sale] now', 'Big offer now', 'Big [offer] now'],
     ['nothing, when a word is gone with what was beside it', 'Big [sale] now', 'Big offer', 'Big offer|'],

@@ -83,6 +83,11 @@ function placeAfter(pieces: Piece[], count: number): [Node, number] {
   return [node, offset]
 }
 
+/** How far around a place its line is compared with what is there now. */
+const REACH = 100
+/** How many pairs of lines or characters are compared: more would keep the page waiting. */
+const MOST_COMPARED = 4_000_000
+
 /** Where a place is in the changed text, and whether anything beside it is left to tell. */
 interface Found {
   at: number
@@ -109,6 +114,12 @@ function followed(at: number, was: string, now: string, begins: boolean): Found 
     if (inLine === from.length) return { at: start + to.length, isSure: found !== undefined }
   }
   if (from === to) return { at: start + inLine, isSure: true }
+  /* all that stands on one side of it is as it was: certain only if that is a lot */
+  const [front, rest] = [from.slice(0, inLine), from.slice(inLine)]
+  const isFront = front.length > REACH && to.startsWith(front)
+  const isRest = rest.length > REACH && to.endsWith(rest)
+  if (isRest && (isAfter || !isFront)) return { at: start + to.length - rest.length, isSure: true }
+  if (isFront) return { at: start + inLine, isSure: true }
   const places = placesOf(from, inLine, to)
   const [before, behind] = [places[inLine - 1], places[inLine]]
   const beside = before === undefined || (isAfter && behind !== undefined) ? behind : before + 1
@@ -147,8 +158,9 @@ function lineOf(line: number, character: number, lines: string[], linesNow: stri
 /** Where the characters of a line around one of them are in what is there now, by their number in the line. One that
  *  stands alone there, neither beside another nor at an end of a line, may be the same by chance. */
 function placesOf(line: string, character: number, now: string): (number | undefined)[] {
-  const first = Math.max(0, character - 100)
-  const found = aligned(`\n${line}\n`.slice(first, character + 100), `\n${now}\n`)
+  const reach = Math.min(REACH, Math.floor(MOST_COMPARED / 2 / (now.length + 3)))
+  const first = Math.max(0, character - reach)
+  const found = aligned(`\n${line}\n`.slice(first, character + reach), `\n${now}\n`)
   return Array.from(line.split(''), (_, index) => {
     const at = index + 1 - first
     const place = found[at]
@@ -162,8 +174,7 @@ function placesOf(line: string, character: number, now: string): (number | undef
 function aligned(one: ArrayLike<string>, other: ArrayLike<string>): (number | undefined)[] {
   const found: (number | undefined)[] = Array(one.length).fill(undefined)
   const width = other.length + 1
-  /* more would keep the page waiting */
-  if (one.length * width > 4_000_000) return found
+  if (one.length * width > MOST_COMPARED) return found
   const scores = new Uint16Array((one.length + 1) * width)
   let best = 0
   for (let i = 0; i < one.length; i++) {
