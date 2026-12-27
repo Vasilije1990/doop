@@ -132,6 +132,13 @@ describe.skipIf(!findBrowserPath())('the caret in a text that somebody else chan
       '<ul><li>1</li><li>|<br></li></ul>',
     ],
     ['behind an image', 'One <img>|two', 'Number one <img>two', 'Number one <img>|two'],
+    ['in its line when the source has more', 'One<br>Tw|o', 'Uno<br>\n  Twice', 'Uno<br>\n  Tw|ice'],
+    [
+      'in a line that the source goes on in',
+      'Our price is lo|w.',
+      '\n  Our price is\n  very low.\n',
+      '\n  Our price is\n  very lo|w.\n',
+    ],
   ])('stays %s', async (_where, was, now, then) => {
     expect(await after(was, now)).toBe(then)
   })

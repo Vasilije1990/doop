@@ -9,34 +9,49 @@ interface Piece {
   offset: number
 }
 
-/** The text with `\n` between its lines, whether a line has an element of its own, a `<br>` in front or neither. */
+/** White space with a line break in it, which the source is laid out with. */
+const SOURCE_BREAK = /([\t\r\f ]*\n[\t\n\r\f ]*)/
+
+/** The text with `\n` between its lines, whether a line has an element of its own, a `<br>` in front or neither. How its
+ *  source is laid out makes no difference, unless the text is set to keep that. */
 function piecesOf(text: Element): Piece[] {
   const pieces: Piece[] = []
-  let lineEnd: Piece | undefined
+  /* the end of a line, or a break in the source: it counts once something follows, in the same line for a break */
+  let held: Piece | undefined
   const add = (characters: string, node: Node, offset: number) => {
-    if (lineEnd) pieces.push(lineEnd)
-    lineEnd = undefined
+    if (held) pieces.push(held)
+    held = undefined
     pieces.push({ characters, node, offset })
   }
-  const endLine = (node: Node, offset: number) => {
+  const hold = (characters: '\n' | ' ', node: Node, offset: number) => {
     const last = pieces.at(-1)
-    if (last && !last.characters.endsWith('\n')) lineEnd ??= { characters: '\n', node, offset }
+    if (!last || last.characters.endsWith('\n') || held?.characters === '\n') return
+    held = { node, offset, ...held, characters }
   }
-  const read = (parent: Node) =>
+  const addText = (node: Text, parent: Element) => {
+    if (getComputedStyle(parent).whiteSpace.startsWith('pre')) return add(node.data, node, 0)
+    let offset = 0
+    for (const part of node.data.split(SOURCE_BREAK)) {
+      if (part.includes('\n')) hold(' ', node, offset)
+      else if (part) add(part, node, offset)
+      offset += part.length
+    }
+  }
+  const read = (parent: Element) =>
     parent.childNodes.forEach((node, offset) => {
-      if (node.nodeType === 3 && node.nodeValue) add(node.nodeValue, node, 0)
+      if (node instanceof Text && node.data) addText(node, parent)
       if (node.nodeType !== 1) return
       if (!node.firstChild || !(node instanceof HTMLElement)) {
         add(node.nodeName === 'BR' ? '\n' : '\ufffc', parent, offset)
         return
       }
       const isLine = !getComputedStyle(node).display.startsWith('inline')
-      if (isLine) endLine(parent, offset)
+      if (isLine) hold('\n', parent, offset)
       read(node)
-      if (isLine) endLine(node, node.childNodes.length)
+      if (isLine) hold('\n', node, node.childNodes.length)
     })
   read(text)
-  return [...pieces, { ...(lineEnd ?? { node: text, offset: text.childNodes.length }), characters: '' }]
+  return [...pieces, { ...(held ?? { node: text, offset: text.childNodes.length }), characters: '' }]
 }
 
 /** Without the `<br>` at the very end, which starts no line: it keeps an empty last line open. */
@@ -51,7 +66,8 @@ function countBefore(pieces: Piece[], node: Node, offset: number): number {
   place.setStart(node, offset)
   let count = 0
   for (const piece of pieces) {
-    if (piece.node === node && node.nodeType === 3) return count + offset
+    const isIn = piece.node === node && node.nodeType === 3 && offset <= piece.offset + piece.characters.length
+    if (isIn) return count + Math.max(offset - piece.offset, 0)
     if (place.comparePoint(piece.node, piece.offset) >= 0) break
     count += piece.characters.length
   }
