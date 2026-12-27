@@ -14,21 +14,25 @@ interface LinkOptions {
   hover: HoverHit | null
   enabled: boolean
   moving: boolean
-  answeredAt: (at: { x: number; y: number }) => boolean
+  hitAt: (at: { x: number; y: number }) => HoverHit | null
 }
-export function useFrameLinks({ frame, session, onFollowLink, hover, enabled, moving, answeredAt }: LinkOptions) {
+
+function linkTarget(href: string) {
+  const { canvas } = useStore.getState()
+  return canvas && resolveFrameLink(canvas, href)
+}
+
+export function useFrameLinks({ frame, session, onFollowLink, hover, enabled, moving, hitAt }: LinkOptions) {
   const linkPress = useRef<{ pointerId: number; x: number; y: number } | null>(null)
   const linkKeyHeld = useLinkModifier()
   /* only while the chord is held: without it a click selects, so the link
      must look like any other layer */
-  const linkCanvas = onFollowLink && linkKeyHeld && hover?.href ? useStore.getState().canvas : null
-  const linkHovered = linkCanvas && hover?.href && enabled && !moving && resolveFrameLink(linkCanvas, hover.href)
+  const linkHovered = onFollowLink && linkKeyHeld && enabled && !moving && hover?.href ? linkTarget(hover.href) : null
 
   /* a link to a spot in this frame's own document scrolls it there; the
      canvas takes everything else */
   function followLink(href: string) {
-    const canvas = useStore.getState().canvas
-    const target = canvas ? resolveFrameLink(canvas, href) : null
+    const target = linkTarget(href)
     if (target?.kind === 'anchor') session.tell({ type: 'doop:anchor', id: target.id })
     else onFollowLink?.(frame, href)
   }
@@ -53,11 +57,10 @@ export function useFrameLinks({ frame, session, onFollowLink, hover, enabled, mo
     linkPress.current = null
     if (!linkModifier(e) || Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y) > 4) return
     const at = designPoint(e, e.currentTarget, frame.rotation)
-    /* a web link opens now, inside the click, where a popup blocker
-                 is surest to allow the tab: but only when the hover drawn was
-                 answered for this very spot. Otherwise the frame is asked
-                 what is under the press, as for every other link */
-    if (linkHovered && linkHovered.kind === 'web' && hover?.href && answeredAt(at)) return followLink(hover.href)
+    /* a web link opens now, inside the click, where a popup blocker is surest to allow the tab: but only when the hover
+       was answered for this very spot. Otherwise the frame is asked what is under the press, as for every other link */
+    const href = hitAt(at)?.href
+    if (href && linkTarget(href)?.kind === 'web') return followLink(href)
     void session.ask('doop:link-hit', at, { turn: session.turn('link') }).then((reply) => {
       if (reply?.href) followLink(reply.href)
     })

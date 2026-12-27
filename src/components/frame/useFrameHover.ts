@@ -104,8 +104,10 @@ export function useFrameHover({ frame, session, text, blocked }: HoverOptions) {
     void ask(at)
   }
 
-  function answeredAt(at: Point) {
-    return !!answered.current && Math.hypot(at.x - answered.current.x, at.y - answered.current.y) <= 2
+  /** What is under a point, when the last answer was about that very spot. `hover` shows it a render later. */
+  function hitAt(at: Point): HoverHit | null {
+    const spot = answered.current
+    return spot && Math.hypot(at.x - spot.x, at.y - spot.y) <= 2 ? drawn.current : null
   }
-  return { hover, clearHover, leaveHover, onPointerMove, onCameraMove, answeredAt }
+  return { hover, clearHover, leaveHover, onPointerMove, onCameraMove, hitAt }
 }

@@ -101,7 +101,7 @@ export const FrameView = memo(function FrameView({
       tool === 'zoom',
   })
 
-  const { clearHover, hover, answeredAt } = inspection
+  const { clearHover, hover, hitAt } = inspection
   const startDrag = framePress({
     frame,
     session,
@@ -142,7 +142,7 @@ export const FrameView = memo(function FrameView({
     session,
     onFollowLink,
     hover,
-    answeredAt,
+    hitAt,
     enabled: tool === 'select' && !editing && !panMode && !shape,
     moving: dragging || elementMove.moving || resizing,
   })
