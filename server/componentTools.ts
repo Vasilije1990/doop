@@ -39,7 +39,8 @@ import { componentMarkup, componentUpdateFields, inlineDataRefusal, submittedTex
 import { optional, WorkBudgetError } from './workBudget.ts'
 import { transaction } from './journal.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
-import { readableSources, runCanvasWrite, type ComponentView } from './canvasWrites.ts'
+import { readableSources, runCanvasWrite } from './canvasWrites.ts'
+import type { ComponentView } from './writeAnswers.ts'
 import { updateLibraryConsumers } from './libraryUpdates.ts'
 import type { ComponentChange } from './changeChecks.ts'
 

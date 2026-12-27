@@ -75,7 +75,9 @@ const { runCanvasWrite, settleIdleStreams, wireCanvasWrites, WRITE_COMMANDS } =
 const propagation = await import('../server/propagation.ts')
 const { createComponentFromHtml, publishToLibrary, updateComponent } = await import('../server/componentActions.ts')
 const { seedFromMemory } = await import('./support/actorSeed.ts')
-const { ActorCacheWriteError } = await import('../server/actorWriters.ts')
+const { ActorCacheWriteError, noteAppliedBaseline } = await import('../server/actorWriters.ts')
+const { memoryStreams } = await import('../server/actions/playback.ts')
+const { browserEditSettingsFor } = await import('../server/actorDryRun.ts')
 const { isActorCanvas } = await import('../server/actorFrames.ts')
 const { runOperation } = await import('../server/workBudget.ts')
 const { canvasPages } = await import('../shared/pages.ts')
@@ -916,6 +918,67 @@ describe.skipIf(!ACTORS)('every command family on the actor host', { timeout: 24
     alike(closed)
     expect(closed.actor.result).toBe(true)
     expect(actions.isFrameMidStream(pair.actor.frames.Other!)).toBe(false)
+    await same()
+  })
+
+  /** A minute goes by without a chunk for the stream open into a frame, and the actor canvas's server restarts: its
+   *  actor still holds the stream, and nothing here knows of it. */
+  async function abandon(name: string) {
+    const lastActivity = Date.now() - 60_000
+    const left = (side: Side) => memoryStreams.stream(pair[side].frames[name]!)!
+    memoryStreams.keepStream(pair.local.frames[name]!, { ...left('local'), lastActivity })
+    const frameId = pair.actor.frames[name]!
+    /* the actor's row keeps the design the stream replaced, which the server does not hold */
+    const { base: _base, ...record } = left('actor')
+    memoryStreams.dropStream(frameId)
+    /* the close of some other stream closes nothing, and keeps the one it is handed */
+    const kept = await actors.CanvasActor.get(claimed.id).run(
+      { type: 'close-stream', frameId, lastActivity: 0, stream: { ...record, lastActivity } },
+      browserEditSettingsFor(store.getCanvas(claimed.id)!),
+      { requestId: `abandoned-${lastActivity}` },
+    )
+    noteAppliedBaseline(claimed.id, kept.revision)
+  }
+
+  it('refuses another agent’s write while a stream is live, and settles an abandoned one for it', async () => {
+    const codex: Actor = { name: 'Codex', kind: 'agent', color: '#111' }
+    const edit = (_side: Side, frames: Record<string, string>) =>
+      ({
+        type: 'edit-frame-html',
+        frameId: frames.Other!,
+        find: 'Title',
+        replace: 'Edited',
+        actor: codex,
+        inline: 'mcp',
+      }) as const
+    const place = (side: Side, frames: Record<string, string>) =>
+      ({
+        type: 'insert-instance',
+        input: { frameId: frames.Other!, component: 'LibCard' },
+        actor: codex,
+        ids: ids(side, 'abandoned'),
+      }) as const
+    for (const write of [edit, place]) {
+      /* the last chunk leaves a component tag open, which is not for the other agent to close */
+      alike(
+        await both((_side, frames) => ({
+          type: 'append-frame-html',
+          frameId: frames.Other!,
+          chunk: `<!doctype html><html><head></head><body><h1>Title</h1><doop-use component="LibCard"><p>Rest</p>`,
+          actor: doop,
+          start: true,
+          inline: 'mcp',
+        })),
+      )
+      const refused = await both(write)
+      for (const side of sides) expect(String(refused[side].error)).toMatch(/Doop is streaming this frame/)
+      await abandon('Other')
+      alike(await both(write))
+      const { streaming } = await actors.CanvasActor.get(claimed.id).frameStreams([pair.actor.frames.Other!])
+      expect(streaming).toEqual([])
+      for (const side of sides) expect(actions.isFrameMidStream(pair[side].frames.Other!)).toBe(false)
+      expect(store.getFrame(pair.actor.frames.Other!)!.html).toMatch(/class="lib-card".*<p>Rest<\/p>/s)
+    }
     await same()
   })
 

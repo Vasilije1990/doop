@@ -2,10 +2,10 @@ import type { Surface } from '../shared/inlineData.ts'
 import type { Actor, Frame } from '../shared/types.ts'
 import { runCanvasWrite, type CreateFrameCommand } from './canvasWrites.ts'
 import { componentWriteNotes } from './componentTools.ts'
-import type { SavedFrame } from './frameEdit.ts'
 import { fitWrittenFrame, type FitAxes, type FittedFrame } from './frameFit.ts'
 import { loadedHtmlLength } from './frameHtml.ts'
 import { reviewWrittenFrame, type FrameReview } from './frameReview.ts'
+import type { SavedFrame } from './writeAnswers.ts'
 
 /**
  * A whole document an agent wrote, saved into a frame or as a new one, with what the agent should hear of it. The

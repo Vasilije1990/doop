@@ -20,6 +20,7 @@ import {
   streamClosing,
   type StreamHost,
 } from '../../shared/streamCommands.ts'
+import type { FrameFields } from '../../shared/frameFields.ts'
 import type { Actor, Frame } from '../../shared/types.ts'
 import { broadcast, logActivity } from './effects.ts'
 import { priorStateWithout, priorState, noteHtmlChange } from './versions.ts'
@@ -42,9 +43,8 @@ export function adoptStreamWrite(
     actor: Actor
     html?: string
     shown?: string
-    patch: Parameters<typeof store.updateFrame>[1]
-    /** the version an actor committed the write under; left out where it is still to be stored */
-    updatedAt?: number
+    /** the frame's fields as an actor committed them; left out where this write is still to be stored */
+    fields?: FrameFields
     started: boolean
     done: boolean
     /** the stream as the step left it; null once closed */
@@ -58,10 +58,8 @@ export function adoptStreamWrite(
   }
   const loaded = htmlLoaded(before)
   const prior = loaded ? priorState(before) : priorStateWithout(before)
-  const writes = step.html !== undefined || Object.keys(step.patch).length > 0
-  const patch = { ...step.patch, ...(step.html !== undefined ? { html: step.html } : {}) }
-  const adopted = step.updatedAt === undefined ? undefined : { updatedAt: step.updatedAt }
-  const frame = writes ? store.updateFrame(frameId, patch, step.actor.name, { adopted })! : before
+  const { html, fields = html === undefined ? undefined : store.fieldsAfter(before, { html }, step.actor.name) } = step
+  const frame = fields ? store.keepFrame(before, fields, { html }) : before
   /* the server's copy of the stream: a closing step finds it to close (`finishStream`) */
   const open = memoryStreams.stream(frameId)
   if (step.stream) memoryStreams.keepStream(frameId, { ...step.stream, base: step.stream.base ?? '' })
@@ -128,7 +126,6 @@ export const commitStreamStep = atomic(function commitStreamStep(
     html,
     /* the worker leaves it out where it is the document itself */
     shown: shown ?? html,
-    patch: {},
     started,
     done,
     stream: left,

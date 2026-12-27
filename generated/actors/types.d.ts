@@ -418,6 +418,7 @@ type DryRunCommand =
           frameId: string
           input: DryRunNewFrame
           by: string
+          agent?: boolean
           inline?: InlineSurface
           keepInline?: boolean
       } & DryRunLibraryFields)
@@ -426,6 +427,7 @@ type DryRunCommand =
           frameId: string
           patch: DryRunFramePatch
           by: string
+          agent?: boolean
           replace?: boolean
           ifUpdatedAt?: number
           inline?: InlineSurface
@@ -437,6 +439,7 @@ type DryRunCommand =
           find: string
           replace: string
           by: string
+          agent?: boolean
           inline: InlineSurface
       } & DryRunLibraryFields)
     | DryRunTokenCommand
@@ -1010,10 +1013,15 @@ type DryRunRefusal =
           kind: "component"
           message: string
       }
-    /** an agent's write refused for what it would leave behind (shared/writeRefusal.ts) */
+    /** an agent's write refused for what it would leave behind, or for a stream open into the frame: `abandoned`,
+     *  where that is all that stands in its way (shared/writeRefusal.ts) */
     | {
           kind: "refused"
           message: string
+          abandoned?: {
+              frameId: string
+              lastActivity: number
+          }
       }
     /** names the canvas does not have that a workspace library may publish: the server resolves
      *  them (server/libraryAttachment.ts) and sends the command again with what they resolve to

@@ -128,23 +128,24 @@ describe('a transaction that is refused', () => {
   })
 
   it('leaves no page it added, and the tokens as they were, changed ones included', () => {
-    store.setTokens(canvas.id, [{ name: '--ink', type: 'color', value: '#111' }], 'Ada')
+    const color = { type: 'color' as const, order: 1, updatedAt: 1 }
+    const ink = { ...color, name: '--ink', value: '#111', updatedBy: 'Ada' }
+    store.setTokens(canvas.id, [ink], ['dark'])
     const pages = canvasPages(canvas)
     refuse(() => {
       store.setPages(canvas.id, [...pages, { id: 'components', name: 'Components' }])
       store.setTokens(
         canvas.id,
         [
-          { name: '--ink', type: 'color', value: '#222' },
-          { name: '--paper', type: 'color', value: '#fff' },
+          { ...ink, value: '#222', updatedBy: 'Grace' },
+          { ...color, name: '--paper', value: '#fff', updatedBy: 'Grace' },
         ],
-        'Grace',
+        [],
       )
     })
     expect(canvasPages(canvas)).toEqual(pages)
-    expect(store.getTokens(canvas.id).map((token) => [token.name, token.value, token.updatedBy])).toEqual([
-      ['--ink', '#111', 'Ada'],
-    ])
+    expect(store.getTokens(canvas.id)).toEqual([ink])
+    expect(store.getTokenThemes(canvas.id)).toEqual(['dark'])
   })
 
   it('undoes a new canvas and restores a deleted one', () => {

@@ -169,7 +169,7 @@ function sameRandomBytes() {
   })
 }
 
-function fieldsOf(frame: Frame) {
+function fieldsOf(frame: Omit<Frame, 'html'> & { html?: string }) {
   const { html: _html, rendered: _rendered, ...fields } = frame
   return normalizeFrameFields(fields)
 }

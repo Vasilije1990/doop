@@ -1,10 +1,9 @@
 import { eq } from 'drizzle-orm'
 import { referenceChange, type ReferenceChange, type PropertyPatch } from '../shared/componentPropertyCommand.ts'
 import type { FrameMap } from '../shared/frameMap.ts'
-import { approvalAfterDesignChange, nextVersion } from '../shared/frameFields.ts'
 import type { SourceHtml } from '../shared/frameHtml.ts'
 import type { Actor, Frame } from '../shared/types.ts'
-import { isFrameStreaming, updateFrame } from './actions.ts'
+import { fileFrame, isFrameStreaming } from './actions.ts'
 import { planHtmlChange, priorState } from './actions/versions.ts'
 import { sameDefinitions } from './actorRender.ts'
 import { loadFrameHtml } from './db/frameHtmlRows.ts'
@@ -100,18 +99,18 @@ export async function writeServerProperty(frame: Frame, input: unknown, actor: A
       },
       input,
       async (tx, patch) => {
-        if (!patched || patched.view === html) throw unsupported
+        const fields = patched && store.fieldsAfter(frame, { html: patched.view }, actor.name)
+        if (!patched || !fields || patched.view === html) throw unsupported
         const { view, map } = patched
-        const updatedAt = nextVersion(Date.now(), version)
+        const { updatedAt, updatedBy, approval = null } = fields
         const history = planHtmlChange({ ...priorState(frame), html: source }, actor, 'tweak')
-        const approval = approvalAfterDesignChange(frame.approval) ?? null
         const outline = outlineIn(patch.source, components)
         const write = tx
           .update(frames)
           .set({
             html: patch.source,
             updatedAt,
-            updatedBy: actor.name,
+            updatedBy,
             approval,
             ...outlineColumns(outline, updatedAt),
           })
@@ -123,7 +122,7 @@ export async function writeServerProperty(frame: Frame, input: unknown, actor: A
         reference = referenceChange(patch)
         publish = () => {
           history.publish()
-          updateFrame(frameId, { html: view }, actor, { adopted: { updatedAt, stored: true, property: true } })
+          fileFrame({ fields, html: view }, { actor, kind: 'write', property: true, stored: true })
           keepFrameMap(frame, map)
           keepOutline(frame, outline)
         }
