@@ -880,7 +880,7 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     /* the temporary copy is cleared and nothing was saved */
     await expect.poll(() => iframe.$$eval('[data-doop-drawing]', (els) => els.length)).toBe(1)
     expect(patchRequests).toBe(0)
-    /* switching back to Select allows a later drag without frameShows blocking */
+    /* switching back to Select allows a later drag: the frame shows the saved document again */
     await page.keyboard.press('v')
     await expect.poll(() => page.evaluate(() => window.drawingHarness.state().tool)).toBe('select')
     await drag([orig.x + 40, orig.y + 30], [orig.x + 120, orig.y + 130])

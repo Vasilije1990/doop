@@ -1,3 +1,4 @@
+import { answer, shown } from './answer'
 import { designRect, setBleed, viewX } from './bleed'
 import {
   adoptRuntimePort,
@@ -15,16 +16,7 @@ import { sheetOutranksInline } from './inlineStyle'
 import { isLocked, styleTarget } from './dom'
 import { layerPlacement, moveTarget, placementOrigin } from './drop'
 import { activeEl, editing } from './textSelection'
-import {
-  activate,
-  deactivate,
-  editableText,
-  editsSent,
-  endEditFromFrame,
-  placeCaret,
-  selectAllIn,
-  setEdit,
-} from './edit'
+import { activate, deactivate, editableText, endEditFromFrame, placeCaret, selectAllIn, setEdit } from './edit'
 import { elementGeometry, ownRotation, renderedBox, sizable } from './geometry'
 import { setHeld } from './hold'
 import {
@@ -47,7 +39,7 @@ import { render } from './morph'
 import { editGeometry } from './move'
 import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
 import { protoHtmlChanged, type ProtoMessageType } from './proto'
-import type { EditorMessage, EditorMessageOf, FrameRequests, FrameRequestType, ReqId } from './protocol'
+import type { EditorMessage, EditorMessageOf } from './protocol'
 import { exportSnapshot } from './serialize'
 import { setCanvasCursor, setOutlines } from './sheets'
 import {
@@ -62,7 +54,9 @@ import {
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
 import type { Rect } from './types'
+import type { InspectedLayer } from '../lib/frameBridge'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { elementPath } from '../../shared/elementPath'
 
 /** the document's look changed outside a render: the editor refreshes what it measured */
 function notifyFrameUpdated(): void {
@@ -207,23 +201,15 @@ function locate(d: EditorMessageOf<'doop:locate'>): void {
   const canSize = !!target && sizable(target)
   answer('doop:locate-result', d.reqId, {
     selector: d.selector,
+    path: target ? elementPath(target) : null,
+    tag: target ? target.tagName.toLowerCase() : null,
     rect: found,
     sizable: canSize,
     rotation: canSize ? ownRotation(target!) || 0 : 0,
     box: target && found ? renderedBox(target, found) : null,
+    locked: !!target && isLocked(target),
   })
 }
-
-/** Answer the request named `K` with its reply's fields (protocol.ts). */
-function answer<K extends FrameRequestType>(
-  type: `${K}-result`,
-  reqId: ReqId | undefined,
-  fields: FrameRequests[K]['reply'],
-): void {
-  /* TypeScript cannot follow one `K` through the spread */
-  postToEditor({ type, reqId, ...fields } as EditorReply)
-}
-type EditorReply = Parameters<typeof postToEditor>[0]
 
 /* A frame-updated message only means the DOM changed. Wait for two
    animation callbacks with recent timestamps, ignoring older ticks queued
@@ -243,6 +229,13 @@ function zoomReady({ since, timeout, reqId }: EditorMessageOf<'doop:zoom-ready'>
   zoomSample = requestAnimationFrame(sample)
 }
 
+function inspectUnlocked(selectors: string[]): InspectedLayer[] {
+  return selectors.flatMap((selector) => {
+    const info = !isLocked(styleTarget(selector)) && inspect(selector)
+    return info ? [{ selector, info }] : []
+  })
+}
+
 /* The prototype's own messages are proto.ts's to hear, session replay's
    replay.ts's; everything else the editor sends is handled here. */
 type CommandType = Exclude<EditorMessage['type'], ProtoMessageType | 'doop:replay'>
@@ -256,6 +249,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     if (!runtimePort && ev.ports && ev.ports[0]) adoptRuntimePort(ev.ports[0])
   },
   'doop:inspect': (d) => answer('doop:inspect-result', d.reqId, { info: inspect(d.selector) }),
+  'doop:inspect-layers': (d) => answer('doop:inspect-layers-result', d.reqId, { layers: inspectUnlocked(d.selectors) }),
   /* one Design panel edit across every layer picked in this frame: begun,
      previewed and committed as one undo step, then read back per layer */
   'doop:design-selection': (d) => {
@@ -271,11 +265,7 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     if (edit && (d.phase === 'apply' || d.phase === 'commit' || d.phase === 'cancel'))
       endStyleEdit(edit.selector, d.phase === 'cancel')
     if (d.phase === 'begin' || d.phase === 'preview') return answer('doop:design-selection-result', d.reqId, {})
-    const layers = selectors.flatMap((selector) => {
-      const info = !isLocked(styleTarget(selector)) && inspect(selector)
-      return info ? [{ selector, info }] : []
-    })
-    answer('doop:design-selection-result', d.reqId, { layers })
+    answer('doop:design-selection-result', d.reqId, { layers: inspectUnlocked(selectors) })
   },
   'doop:root-fill': (d) => answer('doop:root-fill-result', d.reqId, { fill: rootFill() }),
   'doop:outlines': (d) => setOutlines(d.on === true),
@@ -368,10 +358,11 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
        edits back as they were, and the waiting save would then send the
        older document. It is dropped; the newer edit's save comes back the
        same way, built from that one. */
-    if (typeof d.basis === 'number' && (d.basis !== editsSent || styleSavePending())) {
+    if (typeof d.basis === 'number' && (d.basis !== shown.edits || styleSavePending())) {
       if (d.reqId) answer('doop:html-result', d.reqId, { outdated: true })
       return
     }
+    if (typeof d.doc === 'number') shown.doc = d.doc
     render(d.html)
     notifyFrameUpdated()
     protoHtmlChanged()

@@ -216,8 +216,9 @@ page: [INDEX.md](INDEX.md).
   (`FillSection` in `ElementPanel.tsx`: color, opacity, token binding, image fill). It edits the
   background of the root element that paints the frame, read live through `doop:root-fill`:
   `<body>`, whose paint covers the whole frame while `<html>` has none, unless `<html>` is painted
-  and the body is not, or covers under half the frame (a centred column). Reads take a ticket so
-  only the newest answer lands. Until the frame answers the section says so. Writes are ordinary runtime
+  and the body is not, or covers under half the frame (a centred column). It is read again after every
+  change of the document, as the element panel is (`src/hooks/use-frame-reads.ts`). Until the frame
+  answers the section says so. Writes are ordinary runtime
   style edits (`styleElement` / `styleGesture`),
   saved and undone like any other. While changes are saving, the Status menu explains why approval
   is disabled so the inspector fields stay in place. Not shown for a locked frame or a standalone shape. Tests:

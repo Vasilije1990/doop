@@ -5,6 +5,7 @@
    and geometry edits, or as a rewrite of the frame's HTML. */
 
 import type { Frame } from '../../../shared/types'
+import { BODY_PATH, elementPath } from '../../../shared/elementPath'
 import { canvasPages } from '../../../shared/pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { normalizeRotation } from '../../../shared/frameRotation'
@@ -26,7 +27,6 @@ import {
 import {
   ancestorsOf,
   buildLayerTree,
-  elementPath,
   findLayer,
   groupElements,
   isElementHidden,
@@ -280,9 +280,6 @@ function unchangedFrame(picked: Frame): Frame | null {
   notice(t('actions.frameChanged'))
   return null
 }
-
-/* the body's path, as the runtime's cssPath writes it */
-const BODY_PATH = 'body:nth-of-type(1)'
 
 /* Where the layer at `selector` sits: the row holding it (null for a root
    layer) and the rows beside it, itself included. Walked on the tree rather
