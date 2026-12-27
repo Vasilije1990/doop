@@ -106,7 +106,21 @@ describe.skipIf(!findBrowserPath())('the caret in a text that somebody else chan
       'Zero<br>One<br><br><br>Two',
       'Zero<br>One<br><br>|<br>Two',
     ],
+    [
+      'in a new line that gets one more above it and one below',
+      'One<div>|<br></div>',
+      'Zero<div>One</div><div><br></div><div>Three</div>',
+      'Zero<div>One</div><div>|<br></div><div>Three</div>',
+    ],
     ['at the start of a line that gets one more above it', '|One<br>Two', 'Zero<br>One<br>Two', 'Zero<br>|One<br>Two'],
+    ['in a line that is moved', 'Milk<br>Bread|', 'Bread<br>Milk', 'Bread|<br>Milk'],
+    [
+      'in its line when all of them change and there is one more',
+      'Coffee 10<br>Tea 20|',
+      'Espresso 30<br>Coffee 15<br>Tea 25',
+      'Espresso 30<br>Coffee 15<br>Tea 25|',
+    ],
+    ['in the one that changes of two that said the same', 'Tea<br>Tea|', 'Tea<br>Green tea', 'Tea<br>Green tea|'],
     [
       'in a line that gets an element of its own',
       'On|e<div>Two</div>',

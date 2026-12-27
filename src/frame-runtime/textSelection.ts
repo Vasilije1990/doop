@@ -12,11 +12,19 @@ export function setEditing(on: boolean): void {
   editing = on
 }
 
+/** A word is being put together in the open text with an input method, which needs the text to stay as it is. */
+export let composing = false
+
+export function setComposing(on: boolean): void {
+  composing = on
+}
+
 /* every text opened so far */
 const opened = new WeakSet<Node>()
 
 export function setActiveElement(el: HTMLElement | null): void {
   activeEl = el
+  composing = false
   if (el) opened.add(el)
 }
 

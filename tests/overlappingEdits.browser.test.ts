@@ -360,7 +360,7 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     await expect.poll(saved).toEqual(['Summer', 'Price 10'])
   })
 
-  it('saves a word put together with an input method only when it is complete', async () => {
+  it('leaves a word alone that is being put together with an input method while an agent changes its text', async () => {
     await openCanvas()
     await openHeadline()
     await page.keyboard.press('End')
@@ -368,13 +368,34 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     const compose = (text: string) =>
       keyboard.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
     await compose('にほ')
-    await new Promise((resolve) => setTimeout(resolve, 700))
-    expect(await saved()).toEqual(['Headline', 'Price 10'])
+    /* what there is of it is saved, in case the tab is closed */
+    await expect.poll(saved).toEqual(['Headlineにほ', 'Price 10'])
+    await agent('edit_frame_html', { old_str: 'Headline', new_str: 'My headline' })
     await agent('edit_frame_html', { old_str: 'Price 10', new_str: 'Price 20' })
     await shown('Price 20')
     await compose('にほん')
     await keyboard.send('Input.insertText', { text: '日本' })
     await expect.poll(saved).toEqual(['Headline日本', 'Price 20'])
+  })
+
+  it('undoes only what was typed in a text whose characters are in more nodes than a document has them in', async () => {
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.press('Home')
+    await page.keyboard.down('Shift')
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
+    await page.keyboard.up('Shift')
+    await chord('b')
+    await chord('b')
+    await endEdit()
+    await agent('edit_frame_html', { old_str: 'Price 10', new_str: 'Price 20' })
+    await shown('Price 20')
+    const doc = await openHeadline()
+    await undo()
+    await undo()
+    expect(await openedText(doc)).toBe('Headline')
+    await endEdit()
+    await expect.poll(saved).toEqual(['Headline', 'Price 20'])
   })
 
   it('takes nothing out of what an agent has made of a text when typing is undone in it', async () => {
@@ -450,6 +471,8 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     await owner.post(`/api/canvases/${canvasId}/frames`, { ...SECOND, html: HTML.replace('Headline', 'Other') })
     await page.waitForSelector('iframe[title="Second"]')
     const doc = await openHeadline()
+    /* it gets its id as it is opened, and an agent that had read it before would quote it without */
+    await expect.poll(heldHtml).toMatch(/data-doop-id="\w+">Headline</)
     const [headline] = /<p[^>]*>Headline<\/p>/.exec(await heldHtml())!
     await agent('edit_frame_html', { old_str: headline, new_str: '' })
     await doc.waitForFunction(() => document.querySelectorAll('p').length === 1)

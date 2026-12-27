@@ -94,7 +94,7 @@ interface Found {
  *  put there is not selected with the rest. */
 function followed(at: number, was: string, now: string, begins: boolean): Found {
   const [lines, linesNow] = [was.split('\n'), now.split('\n')]
-  const line = was.slice(0, at).split('\n').length - 1
+  const line = lineAt(was, at)
   const from = lines[line]!
   const inLine = at - startOf(lines, line)
   const isAfter = inLine === 0 || (begins && inLine < from.length)
@@ -103,48 +103,88 @@ function followed(at: number, was: string, now: string, begins: boolean): Found 
   const lineNow = found ?? Math.min(line, linesNow.length - 1)
   const to = linesNow[lineNow]!
   const start = startOf(linesNow, lineNow)
-  if (found === undefined) return { at: start + to.length, isSure: false }
   /* an end of a line is one still, unless the line may have been joined to another */
   if (linesNow.length >= lines.length) {
-    if (inLine === 0) return { at: start, isSure: true }
-    if (inLine === from.length) return { at: start + to.length, isSure: true }
+    if (inLine === 0) return { at: start, isSure: found !== undefined }
+    if (inLine === from.length) return { at: start + to.length, isSure: found !== undefined }
   }
-  const behind = from.length - inLine
-  const sameBehind = inCommon(from, to, 'end')
-  const isBehind = behind <= sameBehind
-  if (inLine <= inCommon(from, to, 'start') && !(isAfter && isBehind)) return { at: start + inLine, isSure: true }
+  if (from === to) return { at: start + inLine, isSure: true }
+  const places = placesOf(from, inLine, to)
+  const [before, behind] = [places[inLine - 1], places[inLine]]
+  const beside = before === undefined || (isAfter && behind !== undefined) ? behind : before + 1
+  if (beside !== undefined) return { at: start + beside, isSure: true }
   /* with neither side left, what it stood in was replaced: behind what is there instead */
-  return { at: start + to.length - Math.min(behind, sameBehind), isSure: isBehind }
+  const next = places.slice(inLine).find((place) => place !== undefined)
+  return { at: start + (next ?? to.length), isSure: false }
 }
 
+const lineAt = (text: string, at: number) => text.slice(0, at).split('\n').length - 1
 const startOf = (lines: string[], line: number) => lines.slice(0, line).reduce((sum, { length }) => sum + length + 1, 0)
 
-/** Which line a line is now. With more or fewer lines than before it is the one that has most of what it said around
- *  this character of it: one alone may be the same by chance. */
+/** Which line a line is now. One nobody has changed is told by its place among the others, or by what it says if it has
+ *  been moved. A changed one is where most of what it said around this character is, in the lines that are new. */
 function lineOf(line: number, character: number, lines: string[], linesNow: string[]): number | undefined {
-  if (lines.length === linesNow.length) return line
-  const isSame = (some: string[], others: string[]) => some.join('\n') === others.join('\n')
-  if (isSame(linesNow.slice(0, line + 1), lines.slice(0, line + 1))) return line
-  const below = lines.length - line
-  if (isSame(linesNow.slice(-below), lines.slice(-below))) return linesNow.length - below
+  /* a text's start and end are where they were, which tells lines that say the same apart */
+  const framed = (all: string[]) => ['\n', ...all, '\n']
+  const unchanged = aligned(framed(lines), framed(linesNow))
+    .slice(1, -1)
+    .map((place) => place && place - 1)
+  if (unchanged[line] !== undefined) return unchanged[line]
+  const others = [...linesNow.keys()].filter((index) => !unchanged.includes(index))
+  const moved = others.find((index) => linesNow[index] === lines[line])
+  if (moved !== undefined) return moved
 
-  const from = lines[line]!
-  let found: number | undefined
-  let most = 0
-  for (const [index, to] of linesNow.entries()) {
-    const [start, end] = [inCommon(from, to, 'start'), inCommon(from, to, 'end')]
-    const same = Math.max(character < start ? start : 0, character >= from.length - end ? end : 0)
-    if (same > most) [found, most] = [index, same]
-  }
-  return found
+  const added = others.filter((index) => !lines.includes(linesNow[index]!))
+  const said = added.map((index) => linesNow[index]).join('\n')
+  const places = placesOf(lines[line]!, character, said)
+  const distance = (index: number) => Math.abs(index - character)
+  const [nearest] = [...places.keys()]
+    .filter((index) => places[index] !== undefined)
+    .sort((one, other) => distance(one) - distance(other))
+  return nearest === undefined ? undefined : added[lineAt(said, places[nearest]!)]
 }
 
-/** How many characters two lines have in common, from their start on or up to their end. */
-function inCommon(one: string, other: string, side: 'start' | 'end'): number {
-  let count = 0
-  const next = (line: string) => line.at(side === 'start' ? count : -1 - count)
-  while (count < one.length && next(one) === next(other)) count++
-  return count
+/** Where the characters of a line around one of them are in what is there now, by their number in the line. One that
+ *  stands alone there, neither beside another nor at an end of a line, may be the same by chance. */
+function placesOf(line: string, character: number, now: string): (number | undefined)[] {
+  const first = Math.max(0, character - 100)
+  const found = aligned(`\n${line}\n`.slice(first, character + 100), `\n${now}\n`)
+  return Array.from(line.split(''), (_, index) => {
+    const at = index + 1 - first
+    const place = found[at]
+    if (place === undefined) return undefined
+    return found[at - 1] === place - 1 || found[at + 1] === place + 1 ? place - 1 : undefined
+  })
+}
+
+/** Where the parts of one, its lines or characters, are in the other: along the stretch that the two have most of in the
+ *  same order, whatever was put in, taken out or changed on the way (Smith and Waterman's local alignment). */
+function aligned(one: ArrayLike<string>, other: ArrayLike<string>): (number | undefined)[] {
+  const found: (number | undefined)[] = Array(one.length).fill(undefined)
+  const width = other.length + 1
+  /* more would keep the page waiting */
+  if (one.length * width > 4_000_000) return found
+  const scores = new Uint16Array((one.length + 1) * width)
+  let best = 0
+  for (let i = 0; i < one.length; i++) {
+    const part = one[i]
+    for (let j = 0; j < other.length; j++) {
+      const at = (i + 1) * width + j + 1
+      const both = scores[at - width - 1]! + (part === other[j] ? 4 : -1)
+      scores[at] = Math.max(0, both, scores[at - width]! - 1, scores[at - 1]! - 1)
+      if (scores[at]! > scores[best]!) best = at
+    }
+  }
+  for (let at = best; scores[at];) {
+    const [i, j] = [Math.floor(at / width) - 1, (at % width) - 1]
+    if (scores[at] === scores[at - 1]! - 1) at--
+    else if (scores[at] === scores[at - width]! - 1) at -= width
+    else {
+      if (one[i] === other[j]) found[i] = j
+      at -= width + 1
+    }
+  }
+  return found
 }
 
 /** What is selected in `text`, to be selected again in the element that has its place by then. When what was at one end

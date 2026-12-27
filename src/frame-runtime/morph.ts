@@ -86,8 +86,11 @@ function morphChildren(from: Node, to: Node, staying?: Staying): void {
       const fresh = document.importNode(t, true)
       from.replaceChild(fresh, f)
       f = fresh
-    } else if (wasOpened(f) && (f as Element).innerHTML !== (t as Element).innerHTML) {
-      f = renew(f as Element, t as Element)
+    } else if (wasOpened(f)) {
+      const [text, now] = [f as Element, t as Element]
+      /* the same can be in more nodes here than in a document, and the browser's undo needs them as they are */
+      if (text.innerHTML === now.innerHTML) syncAttrs(text, now)
+      else f = renew(text, now)
     } else if (t.nodeType === 3 || t.nodeType === 8) {
       if (f.nodeValue !== t.nodeValue) f.nodeValue = t.nodeValue
     } else if (t.nodeType === 1) {

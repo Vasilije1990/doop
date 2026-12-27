@@ -19,7 +19,16 @@ import {
 } from './save'
 import { applyCursor } from './sheets'
 import { normalizeTextParagraph, paragraphStyleDiff, prepareText } from './paragraphs'
-import { activeEl, editing, forgetTextRange, postTextState, setActiveElement, setEditing } from './textSelection'
+import {
+  activeEl,
+  composing,
+  editing,
+  forgetTextRange,
+  postTextState,
+  setActiveElement,
+  setComposing,
+  setEditing,
+} from './textSelection'
 import { takeMarks } from '../lib/markup'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { elementIdSelector, isElementId, newElementId } from '../../shared/elementId'
@@ -119,8 +128,9 @@ function clickedAgain({ x, y, markup, box }: OpeningClick): HTMLElement | null {
 }
 
 /** Show a newer document, which holds this runtime's edits up to `edit`; `shown` tells the editor. The open text stays
- *  as it is here, typing and caret included, unless all of it was saved and somebody else has changed it since. The
- *  marks of its layer are always those of the newer document: it is closed once that has it locked or hidden. */
+ *  as it is here, typing and caret included, unless all of it was saved and somebody else has changed it since, and no
+ *  word is being put together in it. The marks of its layer are always those of the newer document: it is closed once
+ *  that has it locked or hidden. */
 export function showDocument(doc: Document, edit: number | undefined, shown: () => void): void {
   const text = activeEl
   if (!text) {
@@ -132,7 +142,7 @@ export function showDocument(doc: Document, edit: number | undefined, shown: () 
   if (!there) return showWithoutText(text, doc, shown)
   const { id, said } = savedText!
   for (const here of [text, said]) takeMarks(here, there)
-  const changed = holdsAllEdits(edit) && !there.isEqualNode(said)
+  const changed = holdsAllEdits(edit) && !composing && !there.isEqualNode(said)
   if (changed) {
     saveTextAs(id, there)
     mark(there)
@@ -341,15 +351,18 @@ export function installEdit(): void {
     if (isUndo && activeEl && !activeEl.contains(ev.target as Node)) ev.preventDefault()
   })
 
-  const noteTyping = (ev: Event) => {
+  const noteTyping = () => {
     if (!editing || !activeEl) return
     activeEl.setAttribute(DOOP_ATTR.text, '')
     postTextState()
-    /* a word being put together with an input method is saved once it is complete, or takes long */
-    saveTextSoon(ev instanceof InputEvent && ev.isComposing ? 3000 : 400)
+    saveTextSoon(400)
   }
   document.addEventListener('input', noteTyping)
-  document.addEventListener('compositionend', noteTyping)
+  document.addEventListener('compositionstart', () => setComposing(true))
+  document.addEventListener('compositionend', () => {
+    setComposing(false)
+    noteTyping()
+  })
 
   document.addEventListener(
     'contextmenu',
