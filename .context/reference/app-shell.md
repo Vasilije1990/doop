@@ -32,11 +32,13 @@ page: [INDEX.md](INDEX.md).
   a text edit is open or its last words are still to be saved. The session numbers the documents it posts, the runtime
   counts the edits it sends back, and every reply and every save carries both numbers (`DocumentStamp` in
   `src/frame-runtime/protocol.ts`), so an answer about an older document can be told by itself. `ask` first posts a
-  change that is still waiting, though a question leaves a stream's next chunk to its time. The answer is about the
-  document posted last, or null: when the frame was behind, it asks again. A request that changes the document is sent
+  change that is still waiting, in a stream once the last chunk shows. The answer is about the document the canvas has,
+  or null: when that has changed meanwhile, or the frame was behind, it asks again. A stream is ahead of every answer,
+  so there it is about the document the canvas had when it was asked. A request that changes the document is sent
   only once. A question that a newer one of its kind replaces takes a turn (`session.turn('click')`), so no caller
   counts its requests. `watch` keeps where elements are in `boxes` through every change of the document: the picked
-  ones, those with a comment pin, the one whose Layers row is hovered. Code that only has a frame's id asks through
+  ones, those with a comment pin, the one whose Layers row is hovered. Only the canvas's own document can say that one
+  of them is gone or has moved. Code that only has a frame's id asks through
   `requestFrame` in `src/lib/frameBridge.ts`, which goes to the same session, and a panel that shows what a frame says
   reads it with `useFrameReads` (`src/hooks/use-frame-reads.ts`). Tests: `frameSession.test.ts`, where the test plays
   the runtime.

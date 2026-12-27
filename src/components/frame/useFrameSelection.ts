@@ -4,6 +4,7 @@ import type { HitInfo } from '../../frame-runtime/hit'
 import type { FrameSession } from '../../lib/frameSession'
 import { t as translate } from '../../lib/i18n'
 import { isLayerLocked, standaloneSelector } from '../../lib/layerEdits'
+import { hasLocalEdit } from '../../lib/localEdits'
 import { holdSelection, pickedIn, pickedSelectors, useStore } from '../../lib/store'
 
 type Point = { x: number; y: number }
@@ -47,7 +48,7 @@ export function useFrameSelection({ frame, session, selected, openThread }: Sele
 
   useEffect(
     () =>
-      session.watch(picked, ({ selector, path, box, first }) => {
+      session.watch(picked, ({ selector, path, box, seen, partial }) => {
         const s = useStore.getState()
         if (s.selectedElement?.frameId !== frame.id || s.selectedElement.selector !== selector) return
         if (path && box) {
@@ -56,8 +57,10 @@ export function useFrameSelection({ frame, session, selected, openThread }: Sele
           session.note({ ...box, selector: path })
           return s.pickElement({ frameId: frame.id, selector: path })
         }
+        /* A chunk sent before the server had a change made here (⌘D's copy) lacks it. The next document has it. */
+        if (partial && hasLocalEdit(frame.id)) return
         s.pickElement(null)
-        if (!first) return
+        if (seen) return
         /* The live document decides what a link or a Layers row names, nodes its scripts made or removed included. */
         s.setInspectorOpen(true)
         s.pushNotice(translate('stage.elementGone'))

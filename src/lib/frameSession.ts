@@ -28,7 +28,8 @@ import type { TextFormatState } from './richText'
  * back what was edited in it. The session numbers the documents it posts, the runtime counts the
  * edits it sends, and every reply carries both (`DocumentStamp`). So an answer about an older
  * document shows itself, whenever it arrives, and `ask` puts the question again: a caller gets an
- * answer about the document the iframe has now, or null.
+ * answer about the document the canvas has, or null. An agent's stream is ahead of every answer:
+ * there it is about the document the canvas had when it was asked, or a newer one.
  */
 
 /** A frame's document: the source the canvas stores and that with what the canvas supplies composed in. */
@@ -86,15 +87,17 @@ const INITIAL: SessionState = {
   format: {},
 }
 
-/** A watched element, found or (all of it null) not in the document. */
+/** A watched element, found or (its path, tag and box null) not in the document. */
 interface Located {
   selector: string
   /** its own path, which a selector by id is not */
   path: string | null
   tag: string | null
   box: FrameBox | null
-  /** the first answer since the watch began */
-  first: boolean
+  /** the frame had it before, when the watch began or since */
+  seen: boolean
+  /** an agent was still writing the document */
+  partial: boolean
 }
 
 /** What a turn is taken for: a newer one of the same kind ends the one before. */
@@ -132,14 +135,21 @@ const QUESTIONS: ReadonlySet<FrameRequestType> = new Set<FrameRequestType>([
 ])
 
 /** A document posted to the iframe. `source` and `shared` are those of the canvas's document it
- *  stands for, which a drag's temporary one is not. */
+ *  stands for, which a drag's temporary one is not; `partial` when an agent was still writing it. */
 interface Posted {
   doc: number
   source: string | null
   shared: string
+  partial: boolean
   showing: { source: string; scripted: boolean }
 }
-const NOTHING: Posted = { doc: 0, source: null, shared: '', showing: { source: '', scripted: false } }
+const NOTHING: Posted = {
+  doc: 0,
+  source: null,
+  shared: '',
+  partial: false,
+  showing: { source: '', scripted: false },
+}
 
 export type FrameSession = ReturnType<typeof createFrameSession>
 
@@ -166,9 +176,11 @@ export function createFrameSession(frameId: string, host: FrameHost) {
   const turns = new Map<Lane, AbortController>()
   const watchers = new Set<{
     selectors: readonly string[]
-    open: Set<string>
+    seen: Set<string>
     located?: (found: Located) => void
   }>()
+  /* the last answer about a watched element was about a document the canvas had left: it is to be asked again */
+  let undecided = false
 
   /** Take a lane: whoever had it has lost its turn, and hears no more answers. */
   function turn(lane: Lane): AbortSignal {
@@ -193,6 +205,7 @@ export function createFrameSession(frameId: string, host: FrameHost) {
       doc,
       source: standsFor.source,
       shared: standsFor.shared,
+      partial: host.streaming(),
       showing: { source: next.source, scripted: /<script/i.test(next.html) },
     }
     acknowledged = false
@@ -204,14 +217,20 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     })
   }
 
-  /** Post the canvas's document if the iframe has another. Not over a text edit, nor before the
-   *  last words of one are saved. */
-  function flush() {
-    if (!win || state.getState().editing || settling) return
+  /** The canvas's document where the iframe is to get it, having another. Not over a text edit, nor
+   *  before the last words of one are saved. */
+  function pending(): FrameDocument | null {
+    if (!win || state.getState().editing || settling) return null
     const next = host.document()
-    if (!next || (next.source === posted.source && next.shared === posted.shared)) return
+    return next && (next.source !== posted.source || next.shared !== posted.shared) ? next : null
+  }
+
+  function flush() {
+    const next = pending()
     /* made from the runtime's own edit, it is not to undo one made there since */
-    post(next, next, own?.source === next.source ? own.edit : undefined)
+    if (next) post(next, next, own?.source === next.source ? own.edit : undefined)
+    /* the canvas has come back to the document that shows */
+    else if (undecided && posted.showing.source === posted.source) measure()
   }
 
   /** The canvas's document may have changed: post it, a stream's chunks a few times a second. The
@@ -276,6 +295,14 @@ export function createFrameSession(frameId: string, host: FrameHost) {
 
   /* ---- questions ---- */
 
+  /** Whether an answer will do, to a question put when `doc` was the document posted last. */
+  function answers(about: DocumentStamp | undefined, doc: number, peek: boolean): boolean {
+    if (!about || about.edits < edits) return false
+    /* a stream is ahead of every answer */
+    if (host.streaming()) return about.doc >= doc
+    return about.doc === posted.doc && (peek || !pending())
+  }
+
   /** Ask the frame something, about the document the canvas has now. A question is answered about
    *  that one or not at all: null without a runtime, an answer in time, or the caller's turn.
    *  `peek` takes what the iframe shows as it is and gives up on an answer that is out of date
@@ -283,16 +310,17 @@ export function createFrameSession(frameId: string, host: FrameHost) {
   const ask: AskFrame = async (type, payload, { turn, timeout = REPLY_TIMEOUT_MS, peek = false } = {}) => {
     const question = QUESTIONS.has(type)
     const until = Date.now() + timeout
-    /* a frame still loading can tell once it shows its first document */
-    if (!win && question && !peek) await whenShown(until)
+    /* a frame still loading can tell once it shows its first document, and one that streams gets
+       no further chunk before it shows the last, or a slow one would fall behind */
+    if (question && !peek && (!win || host.streaming())) await whenShown(until)
     const from = win
     while (from && from === win && !turn?.aborted) {
-      /* saves still to come are what a settle waits for: nothing is put over them. Nor does a
-         question hurry a stream's next chunk: it is about what shows of the stream. */
-      if (!peek && type !== 'doop:settle' && !(question && host.streaming())) flush()
+      /* saves still to come are what a settle waits for: nothing is put over them */
+      if (!peek && type !== 'doop:settle') flush()
+      const { doc } = posted
       const reply = await askFrameWindow(from, type, payload, until - Date.now())
       if (!reply || from !== win || turn?.aborted) return null
-      if (!question || (reply.about?.doc === posted.doc && reply.about.edits >= edits)) return reply
+      if (!question || answers(reply.about, doc, peek)) return reply
       if (peek || !(await whenShown(until))) return null
     }
     return null
@@ -316,15 +344,26 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     if (!found) return
     const watching = [...watchers].filter((w) => w.selectors.includes(selector))
     if (!watching.length && selector !== state.getState().active) return
-    const { path, tag, rect, rotation, sizable, locked } = found
+    const { about, path, tag, rect, rotation, sizable, locked } = found
     const box = rect && { rect, rotation, box: found.box ?? rect, sizable, locked }
-    place(selector, box)
-    for (const watcher of watching)
-      watcher.located?.({ selector, path, tag, box, first: watcher.open.delete(selector) })
+    /* That an element is gone, or where it has gone, is for the canvas's own document to say: not for one a change has
+       left behind, nor for a drag's temporary one. */
+    const current =
+      about?.doc === posted.doc && about.edits >= edits && posted.showing.source === posted.source && !pending()
+    if (box || current) place(selector, box)
+    if (!current && path !== selector) {
+      undecided = true
+      return
+    }
+    for (const { seen, located } of watching) {
+      if (box) seen.add(selector)
+      located?.({ selector, path, tag, box, seen: seen.has(selector), partial: posted.partial })
+    }
   }
 
   /** The document may have moved its elements: measure the watched ones again, and forget the others. */
   function measure() {
+    undecided = false
     const { boxes, active } = state.getState()
     const watched = new Set([...watchers].flatMap((w) => w.selectors))
     if (active) watched.add(active)
@@ -336,7 +375,8 @@ export function createFrameSession(frameId: string, host: FrameHost) {
   /** Keep where these elements are in `boxes`, through every change of the document; `located`
    *  hears each answer. */
   function watch(selectors: readonly string[], located?: (found: Located) => void): () => void {
-    const watcher = { selectors, open: new Set(selectors), located }
+    const { boxes } = state.getState()
+    const watcher = { selectors, seen: new Set(selectors.filter((selector) => boxes[selector])), located }
     watchers.add(watcher)
     /* a frame still loading is measured once it shows its document */
     if (win) for (const selector of selectors) void locate(selector, false)
@@ -445,7 +485,7 @@ export function createFrameSession(frameId: string, host: FrameHost) {
       port?.close()
       win = port = cursor = own = settling = null
       posted = NOTHING
-      acknowledged = false
+      acknowledged = undecided = false
       edits = 0
       window.clearTimeout(timer)
       for (const lane of turns.keys()) cancel(lane)

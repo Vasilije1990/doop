@@ -268,8 +268,10 @@ page: [INDEX.md](INDEX.md).
   pick and has the frame's session ([app-shell.md](app-shell.md)) measure the picked elements after every change of
   the document. Outlines, grips and the formatting bar are drawn from those measurements. The answer to a click counts
   only while the selection is the one the click left (`holdSelection`), so a late answer never takes a newer pick back.
-  An element that a change removed is let go. Tests: `frameHover.browser.test.ts`, `drawingMove.browser.test.ts`,
-  `elementContextMenu.browser.test.ts`.
+  An element that a change removed is let go without a word; one that a link or a Layers row names and the document has
+  not got opens the frame's Inspector and says so. A chunk of a stream that was sent before the server had a change made
+  here (the copy ⌘D made) does not take the pick away. Tests: `changedMeanwhile.browser.test.ts`,
+  `frameHover.browser.test.ts`, `drawingMove.browser.test.ts`, `elementContextMenu.browser.test.ts`.
 - Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `CanvasPage` opens it
   before connecting and disposes it on exit, including when returning to the same canvas.
   Start an async command with `beginMutation` in `src/lib/editorMutation.ts`. Its `submit`

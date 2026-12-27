@@ -10,12 +10,25 @@ import { createFrameSession, type FrameHost } from '../src/lib/frameSession'
 
 type Sent<T extends EditorMessage['type']> = Extract<EditorMessage, { type: T }> & { reqId: number }
 
+/** The private port between the two, which hands over what is said at once. */
+class Channel {
+  port1 = {
+    onmessage: null as ((ev: { data: unknown }) => void) | null,
+    close() {
+      this.onmessage = null
+    },
+  }
+  port2 = { postMessage: (data: unknown) => this.port1.onmessage?.({ data }) }
+}
+
 const disconnects: (() => void)[] = []
 beforeEach(() => {
   vi.useFakeTimers()
+  vi.stubGlobal('MessageChannel', Channel)
 })
 afterEach(() => {
   for (const disconnect of disconnects.splice(0)) disconnect()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -92,12 +105,28 @@ function open(source = 'first') {
         about,
         hit: selector === null ? null : element(selector),
       }),
+    /** answer the last question where an element is: at `x`, or null for one the document has not got */
+    locate(x: number | null, doc: number, path?: string) {
+      const { reqId, selector } = last('doop:locate')
+      const { rect, box, rotation, sizable, locked } = element(selector, x ?? 0)
+      const found = x === null ? { path: null, tag: null, rect: null } : { path: path ?? selector, tag: 'div', rect }
+      say({
+        type: 'doop:locate-result',
+        reqId,
+        about: { doc, edits: 0 },
+        selector,
+        box,
+        rotation,
+        sizable,
+        locked,
+        ...found,
+      })
+      return vi.advanceTimersByTimeAsync(0)
+    },
     /** say something down the runtime's port, which only it holds */
-    async send(message: RuntimePortMessage) {
+    send(message: RuntimePortMessage) {
       port!.postMessage(message)
-      vi.useRealTimers()
-      await new Promise((resolve) => setTimeout(resolve, 5))
-      vi.useFakeTimers()
+      return vi.advanceTimersByTimeAsync(0)
     },
   }
 }
@@ -137,6 +166,20 @@ it('asks again once the frame shows the new document, when the answer is about a
   expect(frame.all('doop:probe')).toHaveLength(1)
   frame.render()
   await vi.advanceTimersByTimeAsync(0)
+  frame.hit(1, '#new', { doc: 2, edits: 0 })
+  expect((await asked)?.hit?.selector).toBe('#new')
+})
+
+it('asks again when the canvas has changed meanwhile, posted or not', async () => {
+  const frame = open()
+  frame.boot()
+  frame.render()
+  const asked = frame.session.ask('doop:probe', at)
+  frame.canvas.source = 'second'
+  frame.hit(0, '#old', { doc: 1, edits: 0 })
+  expect(await outcome(asked)).toBe('pending')
+  expect(frame.last('doop:html')).toMatchObject({ html: '<main>second</main>', doc: 2 })
+  frame.render()
   frame.hit(1, '#new', { doc: 2, edits: 0 })
   expect((await asked)?.hit?.selector).toBe('#new')
 })
@@ -297,26 +340,61 @@ it('sends a stream on a few times a second', async () => {
   expect(frame.last('doop:html').html).toBe('<main>chunk 29</main>')
 })
 
-it('has a stream wait for a slow frame, which can be asked about what shows of it', async () => {
+/** A frame an agent writes into, and what sends its next chunk, 200 ms after the one before. */
+function openStream() {
   const frame = open()
   frame.boot()
   frame.render()
   frame.canvas.streaming = true
-  const chunk = async (source: string) => {
+  async function chunk(source: string) {
     frame.canvas.source = source
     frame.session.update()
     await vi.advanceTimersByTimeAsync(200)
   }
-  await chunk('one')
-  await chunk('one two')
-  const asked = frame.session.ask('doop:probe', at)
-  await chunk('one two three')
+  return { frame, chunk }
+}
+
+it('has a stream wait for a slow frame, a chunk at a time', async () => {
+  const { frame, chunk } = openStream()
+  for (const source of ['one', 'one two', 'one two three']) await chunk(source)
   expect(frame.all('doop:html')).toHaveLength(2)
   frame.render()
-  frame.hit(0, '#a', { doc: 2, edits: 0 })
-  expect((await asked)?.hit?.selector).toBe('#a')
   await vi.advanceTimersByTimeAsync(150)
   expect(frame.last('doop:html')).toMatchObject({ html: '<main>one two three</main>', doc: 3 })
+})
+
+it('puts a question during a stream about the newest chunk, once the frame is done with the last one', async () => {
+  const { frame, chunk } = openStream()
+  await chunk('one')
+  const asked = frame.session.ask('doop:probe', at)
+  await chunk('one two')
+  expect(frame.all('doop:html')).toHaveLength(2)
+  expect(frame.all('doop:probe')).toHaveLength(0)
+  frame.render()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(frame.last('doop:html')).toMatchObject({ html: '<main>one two</main>', doc: 3 })
+  frame.render()
+  frame.hit(0, '#a', { doc: 3, edits: 0 })
+  expect((await asked)?.hit?.selector).toBe('#a')
+})
+
+it('answers every question during a stream, though each has the frame show a newer chunk', async () => {
+  const { frame, chunk } = openStream()
+  await chunk('one')
+  frame.render()
+  frame.canvas.source = 'one two'
+  const first = frame.session.ask('doop:probe', at)
+  await vi.advanceTimersByTimeAsync(0)
+  frame.render()
+  frame.canvas.source = 'one two three'
+  const second = frame.session.ask('doop:probe', at)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(frame.last('doop:html')).toMatchObject({ html: '<main>one two three</main>', doc: 4 })
+  frame.hit(0, '#first', { doc: 3, edits: 0 })
+  expect((await first)?.hit?.selector).toBe('#first')
+  frame.render()
+  frame.hit(1, '#second', { doc: 4, edits: 0 })
+  expect((await second)?.hit?.selector).toBe('#second')
 })
 
 it('makes a change in the newest chunk of a stream, which its save would undo otherwise', async () => {
@@ -439,39 +517,93 @@ it('measures the watched elements again after every change, and forgets the othe
   const unwatch = frame.session.watch(['#a'], found)
   frame.boot()
   frame.render()
-  const locate = (n: number, x: number | null, doc: number) => {
-    const { box, rotation, sizable, locked, rect } = element('#a', x ?? 0)
-    frame.say({
-      type: 'doop:locate-result',
-      reqId: frame.all('doop:locate')[n]!.reqId,
-      about: { doc, edits: 0 },
-      selector: '#a',
-      path: x === null ? null : 'body > div',
-      tag: x === null ? null : 'div',
-      rect: x === null ? null : rect,
-      box,
-      rotation,
-      sizable,
-      locked,
-    })
-    return vi.advanceTimersByTimeAsync(0)
-  }
   const boxes = () => frame.session.state.getState().boxes
-  await locate(0, 5, 1)
+  await frame.locate(5, 1, 'body > div')
   expect(boxes()['#a']?.rect.x).toBe(5)
-  expect(found).toHaveBeenLastCalledWith(expect.objectContaining({ path: 'body > div', first: true }))
+  expect(found).toHaveBeenLastCalledWith(expect.objectContaining({ path: 'body > div', partial: false }))
 
   frame.canvas.source = 'second'
   void frame.session.show()
   frame.render()
-  await locate(1, null, 2)
+  await frame.locate(null, 2)
   expect(boxes()).toEqual({ '#a': null })
-  expect(found).toHaveBeenLastCalledWith(expect.objectContaining({ path: null, box: null, first: false }))
+  expect(found).toHaveBeenLastCalledWith(expect.objectContaining({ path: null, box: null, seen: true }))
 
   unwatch()
   frame.session.measure()
   expect(boxes()).toEqual({})
   expect(frame.all('doop:locate')).toHaveLength(2)
+})
+
+it('asks for an element the canvas has just got in a document that has it, during a stream too', async () => {
+  const { frame, chunk } = openStream()
+  await chunk('one')
+  frame.render()
+  frame.canvas.source = 'one, and its copy'
+  const found = vi.fn()
+  frame.session.watch(['#copy'], found)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(frame.last('doop:html')).toMatchObject({ html: '<main>one, and its copy</main>', doc: 3 })
+  frame.render()
+  await frame.locate(5, 3)
+  expect(found).toHaveBeenLastCalledWith(expect.objectContaining({ path: '#copy' }))
+})
+
+it('takes no element for gone, nor moved, on the word of a document older than the canvas has', async () => {
+  const frame = open()
+  frame.boot()
+  frame.render()
+  const found = vi.fn()
+  frame.session.watch(['#a'], found)
+  await frame.locate(5, 1, 'body > div')
+  found.mockClear()
+  /* somebody has changed the frame since, and an image in it loads before that shows */
+  frame.canvas.source = 'second'
+  frame.session.update()
+  frame.session.measure()
+  await frame.locate(null, 1)
+  frame.session.measure()
+  await frame.locate(9, 1, 'body > p')
+  expect(found).not.toHaveBeenCalled()
+  expect(frame.session.state.getState().boxes['#a']?.rect.x).toBe(9)
+  await vi.advanceTimersByTimeAsync(150)
+  frame.render()
+  await frame.locate(null, 2)
+  expect(found.mock.calls).toEqual([[expect.objectContaining({ path: null, box: null, seen: true })]])
+})
+
+it('asks again where an element is once the canvas is back at the document that shows', async () => {
+  const { frame, chunk } = openStream()
+  await chunk('one, and its copy')
+  frame.render()
+  const found = vi.fn()
+  frame.session.watch(['#copy'], found)
+  await vi.advanceTimersByTimeAsync(0)
+  /* a chunk from before the copy, and then the saved copy */
+  frame.canvas.source = 'one'
+  frame.session.update()
+  await frame.locate(5, 2, 'body > div')
+  expect(found).not.toHaveBeenCalled()
+  frame.canvas.source = 'one, and its copy'
+  frame.session.update()
+  await vi.advanceTimersByTimeAsync(150)
+  expect(frame.all('doop:html')).toHaveLength(2)
+  await frame.locate(5, 2, 'body > div')
+  expect(found.mock.calls).toEqual([[expect.objectContaining({ path: 'body > div', partial: true })]])
+})
+
+it('says whether the frame had a missing element before', async () => {
+  const frame = open()
+  frame.boot()
+  frame.render()
+  const found = vi.fn()
+  frame.session.watch(['#never'], found)
+  await frame.locate(null, 1)
+  expect(found).toHaveBeenLastCalledWith(expect.objectContaining({ box: null, seen: false }))
+  frame.session.note(element('#clicked'))
+  frame.session.watch(['#clicked'], found)
+  await frame.locate(null, 1)
+  expect(found).toHaveBeenLastCalledWith(expect.objectContaining({ box: null, seen: true }))
 })
 
 it('picks the text the caret goes to, and once closed only its own again', async () => {
