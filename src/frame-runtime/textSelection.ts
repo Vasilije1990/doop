@@ -12,8 +12,17 @@ export function setEditing(on: boolean): void {
   editing = on
 }
 
+/* every text opened so far */
+const opened = new WeakSet<Node>()
+
 export function setActiveElement(el: HTMLElement | null): void {
   activeEl = el
+  if (el) opened.add(el)
+}
+
+/** Whether the browser's undo can hold what was typed in here. */
+export function wasOpened(node: Node): boolean {
+  return opened.has(node)
 }
 
 export let textRange: Range | null = null

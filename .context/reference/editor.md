@@ -51,27 +51,32 @@ page: [INDEX.md](INDEX.md).
   of its own, so typed letters ran the canvas's tool keys (T, R…). Tests:
   `textEditTyping.browser.test.ts`, the double-click case in `drawingShapes.browser.test.ts`.
 - What is typed in a text is saved as that one element (`src/lib/textEdits.ts`, `src/frame-runtime/save.ts`), so what
-  others change in the rest of the frame meanwhile stays. The element is named by its `data-doop-id`. A text without one
-  gets it as it is opened: the runtime picks the id and says where the text stands (`text-named`; a path counted from
-  the body, since a design may repeat an HTML id). `PATCH /api/frames/:id/elements/:elementId`
-  (`server/routes/frameElements.ts`, the `edit-element` canvas write, `shared/elementEdit.ts`) takes what the element
-  says now (`html`), what it said before (`was`) and, until the server has given it its id, that place with the version
-  this editor read (`at`). Nothing is written (409) when the text is gone or no longer says what `was` there, or when it
-  has no id yet and the frame's HTML was changed after that version from anywhere but this tab, since nobody can then
-  say which text is meant.
-  The frame goes on showing what others change in it while a text is open (`showDocument` in `src/frame-runtime/edit.ts`, `Staying` in
-  `morph.ts`): the newer document is laid around the open text, which stays as it is here, with its caret. The document
-  names the last of the runtime's edits it holds (`basis`). One that lacks an edit made outside the open text is refused
-  (`outdated`) and sent again. If all that was typed is saved and somebody else has changed the text since, their
-  version is taken, and the same characters stay selected in it. If both changed it at once, the person's version is
-  sent again without `was`, and a notice says that it was kept. An agent's edit of most of the frame, which is played
-  back otherwise, is shown at once while somebody types there.
+  others change in the rest of the frame meanwhile stays. It goes once the typing pauses, a word put together with an
+  input method once it is complete. The element is named by its `data-doop-id`. A text without one gets it as it is
+  opened: the runtime picks the id and says where the text stands (`text-named`; a path counted from the body, since a
+  design may repeat an HTML id). `PATCH /api/frames/:id/elements/:elementId` (`server/routes/frameElements.ts`, the
+  `edit-element` canvas write, `shared/elementEdit.ts`) takes what the element says now (`html`), what it said before
+  (`was`) and, until the server has given it its id, that place with the version this editor read (`at`). Nothing is
+  written (409) when the text is gone or no longer says what `was` there, or when it has no id yet and the frame's HTML
+  was changed after that version from anywhere but this tab, since nobody can then say which text is meant.
+  The frame goes on showing what others change in it while a text is open (`showDocument` in
+  `src/frame-runtime/edit.ts`, `Staying` in `morph.ts`): the newer document is laid around the open text, which stays as
+  it is here, with its caret. The document names the last of the runtime's edits it holds (`basis`). One that lacks an
+  edit made outside the open text is refused (`outdated`) and sent again. If all that was typed is saved and somebody
+  else has changed the text since, their version is taken; the caret stays in its line, beside the same character, and
+  what is selected stays so unless what was at one end of it is gone (`caret.ts`). If both changed it at once, the
+  person's version is sent again without `was`, and a notice says that it was kept. An agent's edit of most of the
+  frame, which is played back otherwise, is shown at once while somebody types there.
+  The browser's own undo goes by where characters stood when they were typed. A text that has been opened and then
+  changes in any other way becomes a new element, which has nothing to undo (`renew` in `morph.ts`), and an undo that
+  belongs to a text closed before is not carried out in the open one.
   What the canvas keeps on a layer's own tag (its lock, its name, whether it is hidden, its interactions) is never part
   of what is typed: the server, the editor and the runtime each leave those marks as the frame has them
   (`shared/layerMarks.ts`), through an undo too.
   The text is closed when a newer document does not have it, has it twice, or has it locked, hidden or in a component
-  instance. Nothing is selected then, so that ⌫ deletes no layer and no frame, and a notice says so if typed words were
-  lost with it. The click that opened a text counts once more if nothing was typed and the same text stands there.
+  instance. Nothing is selected then, until the person picks something, so that ⌫ deletes no layer and no frame, and a
+  notice says so if typed words were lost with it. The click that opened a text counts once more if nothing was typed
+  and the same text stands there.
   Some texts are saved with their whole document, as every other edit is: one in or holding a component instance, one
   that shares its id with another element, one whose markup says something else when it is read by itself (a list in a
   button in a `<p>`), one with a file written out in it (an image dragged in from another page, which the server puts an

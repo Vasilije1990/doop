@@ -79,7 +79,7 @@ export function useFrameEditing({
   const [textFormat, setTextFormat] = useState<TextFormatState>({})
   const activeSelRef = useRef<string | null>(null)
   /* The text was closed by a newer document. The edit goes on, so that no key meant for the text reaches the canvas;
-     once it ends nothing stays selected, and a ⌫ deletes no layer and no frame. */
+     once it ends the frame does not stay selected in its place, and a ⌫ deletes no layer and no frame. */
   const textGone = useRef(false)
 
   useEffect(() => {
@@ -307,7 +307,9 @@ export function useFrameEditing({
   const settleEdit = useCallback(() => {
     const exit = ++latestExit.current
     const end = endText.current
-    if (textGone.current) select(null)
+    const { selectedIds, selectedElement } = useStore.getState()
+    const isPicked = !!selectedElement || selectedIds.some((id) => id !== frame.id)
+    if (textGone.current && !isPicked) select(null)
     textGone.current = false
     setSuspendPost(true)
     void requestFrame(frame.id, 'doop:settle', {}).then(() => {

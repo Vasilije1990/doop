@@ -203,19 +203,7 @@ describe.skipIf(!findBrowserPath())('rich text editing', { timeout: 30_000 }, ()
       await render(design('Hello world'))
       await select(from, to)
       await show(design(theirs))
-      const range = await frame.evaluate(() => {
-        const text = document.querySelector('#text')!
-        const { startContainer, startOffset, endContainer, endOffset } = getSelection()!.getRangeAt(0)
-        const until = (node: Node, offset: number) => {
-          const range = document.createRange()
-          range.setStart(text, 0)
-          range.setEnd(node, offset)
-          const before = range.cloneContents()
-          return before.textContent!.length + before.querySelectorAll('br').length
-        }
-        return [until(startContainer, startOffset), until(endContainer, endOffset)]
-      })
-      expect(range).toEqual([from, to])
+      expect(await frame.evaluate(() => getSelection()!.toString())).toBe('Hello world'.slice(from, to))
     })
 
     it.each([

@@ -4,6 +4,7 @@ import { syncPathVisibility } from './paths'
 import { replayScript } from './replay'
 import { holdStill, releaseStill, vSheet } from './sheets'
 import { rebaseStyleEdits } from './styles'
+import { wasOpened } from './textSelection'
 
 /* The parent posts HTML in and the runtime morphs the live DOM to match:
    only changed elements are touched, so updates render in place with no
@@ -24,6 +25,19 @@ function isOpaque(el: Element): boolean {
   // subtrees we swap wholesale instead of walking
   const n = el.nodeName
   return n === 'STYLE' || n === 'TEXTAREA' || n === 'IFRAME' || el.namespaceURI !== 'http://www.w3.org/1999/xhtml'
+}
+
+/* The browser's undo goes by where characters stood when they were typed. In a text that has been opened and says
+   something else now it would take out others, so that text is a new element, which has nothing to undo. */
+function renew(text: Element, now: Element): Element {
+  const fresh = document.importNode(now, true)
+  text.replaceWith(fresh)
+  /* what the design moves in once has moved in already */
+  for (const animation of fresh.getAnimations({ subtree: true })) {
+    const isPlaying = animation.timeline === document.timeline && animation.playState === 'running'
+    if (isPlaying && Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish()
+  }
+  return fresh
 }
 
 /** An element that stays the node it is while a newer document is shown, and what stands for it there. */
@@ -72,6 +86,8 @@ function morphChildren(from: Node, to: Node, staying?: Staying): void {
       const fresh = document.importNode(t, true)
       from.replaceChild(fresh, f)
       f = fresh
+    } else if (wasOpened(f) && (f as Element).innerHTML !== (t as Element).innerHTML) {
+      f = renew(f as Element, t as Element)
     } else if (t.nodeType === 3 || t.nodeType === 8) {
       if (f.nodeValue !== t.nodeValue) f.nodeValue = t.nodeValue
     } else if (t.nodeType === 1) {

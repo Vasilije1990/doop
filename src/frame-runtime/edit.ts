@@ -1,4 +1,5 @@
 import { bleed, viewX } from './bleed'
+import { selectedIn } from './caret'
 import { isTrusted, postToEditor, sendToEditor, runtimePort } from './channel'
 import { isLocked } from './dom'
 import { candidate } from './textCandidate'
@@ -115,34 +116,6 @@ function clickedAgain({ x, y, markup, box }: OpeningClick): HTMLElement | null {
   if (!el || el.outerHTML !== markup) return null
   const now = el.getBoundingClientRect()
   return now.x === box.x && now.y === box.y && now.width === box.width && now.height === box.height ? el : null
-}
-
-/* What is selected in the open text, counted in characters, to be selected again in the element that takes its place. */
-function selectedIn(text: Element): (now: Element) => void {
-  const selection = getSelection()
-  if (!selection || !text.contains(selection.anchorNode) || !text.contains(selection.focusNode)) return () => {}
-  const charactersTo = (node: Node, offset: number) => {
-    const range = document.createRange()
-    range.selectNodeContents(text)
-    range.setEnd(node, offset)
-    const before = range.cloneContents()
-    return before.textContent!.length + before.querySelectorAll('br').length
-  }
-  const anchor = charactersTo(selection.anchorNode!, selection.anchorOffset)
-  const focus = charactersTo(selection.focusNode!, selection.focusOffset)
-  return (now) => getSelection()!.setBaseAndExtent(...characterAt(now, anchor), ...characterAt(now, focus))
-}
-
-function characterAt(text: Element, count: number): [Node, number] {
-  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const isBreak = node.nodeName === 'BR'
-    const length = isBreak ? 1 : (node.nodeValue?.length ?? 0)
-    if (isBreak && !count) return [node.parentNode!, [...node.parentNode!.childNodes].indexOf(node as ChildNode)]
-    if (!isBreak && node.nodeType === 3 && count <= length) return [node, count]
-    count -= length
-  }
-  return [text, text.childNodes.length]
 }
 
 /** Show a newer document, which holds this runtime's edits up to `edit`; `shown` tells the editor. The open text stays
@@ -361,12 +334,22 @@ export function installEdit(): void {
     true,
   )
 
-  document.addEventListener('input', () => {
+  /* The browser's undo goes on to the text that was open before, where it changes nothing any more but takes the caret:
+     what is typed next would be lost. */
+  document.addEventListener('beforeinput', (ev) => {
+    const isUndo = ev.inputType === 'historyUndo' || ev.inputType === 'historyRedo'
+    if (isUndo && activeEl && !activeEl.contains(ev.target as Node)) ev.preventDefault()
+  })
+
+  const noteTyping = (ev: Event) => {
     if (!editing || !activeEl) return
     activeEl.setAttribute(DOOP_ATTR.text, '')
     postTextState()
-    saveTextSoon(400)
-  })
+    /* a word being put together with an input method is saved once it is complete, or takes long */
+    saveTextSoon(ev instanceof InputEvent && ev.isComposing ? 3000 : 400)
+  }
+  document.addEventListener('input', noteTyping)
+  document.addEventListener('compositionend', noteTyping)
 
   document.addEventListener(
     'contextmenu',
