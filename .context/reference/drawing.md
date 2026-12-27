@@ -133,7 +133,8 @@ page: [INDEX.md](INDEX.md).
   leaves the frame does it travel as an unclipped copy under the pointer, highlighting the
   destination frame, and a release there lands it through `moveDrawing`. The original is hidden
   in its frame (`doop:drawing-moving`) once the copy paints, and the copy stays until the frames
-  show the save, so the shape itself follows the drag. Snap guides (`SnapGuides.tsx`) paint above
+  show the save, one just made for the shape included (`showFrameDocument`), so the shape itself
+  follows the drag. Snap guides (`SnapGuides.tsx`) paint above
   that copy. While anything moves (a drawing, a layer, a standalone shape) its outline,
   grips and size badge stay hidden. Drawings and layers snap to their frame's edges and centre,
   their parent box and their siblings (`snapRects` on the runtime's hit replies) as well as the

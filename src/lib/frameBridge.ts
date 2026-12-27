@@ -225,7 +225,7 @@ export type AskFrame = <K extends FrameRequestType>(
 interface MountedFrame {
   win: Window
   ask: AskFrame
-  show: (instead?: string) => Promise<boolean>
+  show: () => Promise<boolean>
 }
 
 const mounted = new Map<string, MountedFrame>()
@@ -354,11 +354,24 @@ export function unregisterFrameWindow(frameId: string, win: Window) {
   heldWindows.delete(win)
 }
 
-/** Have the frame show the canvas's document, or `instead` until the canvas's changes: the store
- *  runs ahead of what a frame shows, and a drag shows a copy the store has not got. True once it
- *  does, false when it is not mounted or does not in time. */
-export function showFrameDocument(frameId: string, instead?: string): Promise<boolean> {
-  return mounted.get(frameId)?.show(instead) ?? Promise.resolve(false)
+/** Have the frame show the canvas's document: the store runs ahead of what a frame shows, and of a frame just made,
+ *  which first has to open. True once it does, false when it does not in time. */
+export async function showFrameDocument(frameId: string): Promise<boolean> {
+  if (!mounted.has(frameId)) await frameRegistered(frameId)
+  return mounted.get(frameId)?.show() ?? false
+}
+
+/** Until the frame's runtime is there, or no answer from it could still come in time. */
+function frameRegistered(frameId: string): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      window.clearTimeout(late)
+      off()
+      resolve()
+    }
+    const late = window.setTimeout(done, REPLY_TIMEOUT_MS)
+    const off = onFrameChange(frameId, done)
+  })
 }
 
 /** Re-read after the runtime registers, renders HTML, is edited or loads font
