@@ -38,6 +38,7 @@ import { mountCanvasMemberRoutes } from './routes/canvasMembers.ts'
 import { mountGithubRoutes } from './routes/github.ts'
 import { mountDesignRoutes } from './routes/designTokens.ts'
 import { mountPageRoutes } from './routes/pages.ts'
+import { mountFrameElementRoutes } from './routes/frameElements.ts'
 import { mountFrameEditRoutes, mountFrameHistoryRoutes } from './routes/frames.ts'
 import { mountComponentRoutes } from './routes/components.ts'
 import { mountCommentRoutes } from './routes/comments.ts'
@@ -123,6 +124,7 @@ export function createApp(trackRequests: express.RequestHandler): express.Expres
   mountCanvasAssetRoutes(app)
   mountPageRoutes(app)
   mountFrameEditRoutes(app)
+  mountFrameElementRoutes(app)
 
   mountComponentRoutes(app)
   mountFrameHistoryRoutes(app)

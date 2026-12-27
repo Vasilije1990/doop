@@ -4,7 +4,7 @@ import type { ElementInfo } from '../lib/frameBridge'
 import { designRect, viewX } from './bleed'
 import { isLocked, styleTarget } from './dom'
 import { px } from './cssValues'
-import { postEdited } from './edit'
+import { inOpenText, postEdited } from './save'
 import { cssPath, ownRotation, renderedBox, renderScale } from './geometry'
 import { endStyleEdit, flushStyleSave, styleEdit } from './styles'
 import type { Rect, Size } from './types'
@@ -177,6 +177,6 @@ export function replaceImage(
     const layer = withOpacity('url(' + JSON.stringify(url) + ')', unwrapOpacity(cs.backgroundImage).opacity)
     el.style.setProperty('background-image', layer, 'important')
   }
-  postEdited(true)
+  postEdited(true, inOpenText(el))
   return true
 }

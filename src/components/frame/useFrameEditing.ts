@@ -5,10 +5,11 @@ import type { Frame } from '../../../shared/types'
 import { useCamera } from '../../lib/camera'
 import { documentRect } from '../../lib/frameBleed'
 import { loadPathEdit, type PathEditSource } from '../../lib/pathEditing'
-import { onFrameMessage, postToFrame, requestFrame } from '../../lib/frameBridge'
+import { frameShows, onFrameMessage, postToFrame, requestFrame } from '../../lib/frameBridge'
 import type { TextFormatState } from '../../lib/richText'
 import { pickedHere, type ProbeHit } from './frameProbe'
-import { useStore } from '../../lib/store'
+import { canEditOpenCanvas, useStore } from '../../lib/store'
+import { beginTextEdit } from '../../lib/textEdits'
 import type { Tool } from '../../lib/tools'
 import { loadImageCrop, type ImageCropSource } from '../ImageCropEditor'
 import type { useElementMove } from '../ElementMove'
@@ -28,10 +29,14 @@ interface EditOptions {
   iframeRef: React.RefObject<HTMLIFrameElement | null>
   surfaceRef: React.RefObject<HTMLDivElement | null>
   selected: boolean
+  /** the canvas is not this person's to edit */
+  viewOnly: boolean
+  /** nor is the frame while its HTML is read again: no edit begins then, and the open one goes on */
   readOnly: boolean
   tool: Tool
   streaming: boolean
-  composed: string
+  /** text can be edited in the document the frame has now */
+  editable: boolean
   session: ReturnType<typeof useFrameEditSession>
   selection: ReturnType<typeof useFrameSelection>
   elementMove: Pick<ReturnType<typeof useElementMove>, 'press'>
@@ -44,10 +49,11 @@ export function useFrameEditing({
   iframeRef,
   surfaceRef,
   selected,
+  viewOnly,
   readOnly,
   tool,
   streaming,
-  composed,
+  editable,
   session,
   selection,
   elementMove,
@@ -72,6 +78,9 @@ export function useFrameEditing({
   const [activeHit, setActiveHit] = useState<ProbeHit | null>(null)
   const [textFormat, setTextFormat] = useState<TextFormatState>({})
   const activeSelRef = useRef<string | null>(null)
+  /* The text was closed by a newer document. The edit goes on, so that no key meant for the text reaches the canvas;
+     once it ends nothing stays selected, and a ⌫ deletes no layer and no frame. */
+  const textGone = useRef(false)
 
   useEffect(() => {
     return onFrameMessage(
@@ -80,29 +89,34 @@ export function useFrameEditing({
         if (message.type === 'doop:text-state') setTextFormat(message.state ?? {})
         if (message.type !== 'doop:active') return
         const hit = message.hit ?? null
+        const selector = hit?.selector ?? null
         /* rect refreshes for the same element keep the composer open;
            switching elements (or deselecting) closes it */
-        const moved = (hit?.selector ?? null) !== activeSelRef.current
-        if (moved) {
+        const switched = !message.same && selector !== activeSelRef.current
+        if (switched) {
           setComposing(false)
           setTextFormat({})
         }
-        activeSelRef.current = hit?.selector ?? null
+        const { selectedElement: pick } = useStore.getState()
+        const isPicked = pick?.frameId === frame.id && pick.selector === activeSelRef.current
+        activeSelRef.current = selector
+        textGone.current = !!message.gone
         setActiveHit(hit)
         /* Editing retains an element selection for its Design/HTML panel.
-           Moving the caret to another text element updates that selection;
-           leaving edit mode keeps the last element selected. A refresh for
-           the same element (a save while editing) only updates its outline,
-           so it can't take back a pick made in Layers meanwhile. */
-        if (hit && moved) setProbe(hit)
+           Moving the caret to another text element updates that selection,
+           which also follows the element when a newer document has it
+           somewhere else; leaving edit mode keeps the last element selected.
+           A refresh for the same element (a save while editing) only updates
+           its outline, so it can't take back a pick made in Layers meanwhile. */
+        if (hit && (switched || (isPicked && selector !== pick.selector))) setProbe(hit)
         else if (hit) setProbeState((p) => (p?.selector === hit.selector ? hit : p))
+        else if (message.gone) setProbe(null)
       },
     )
-  }, [iframeRef, setProbe, setProbeState, setComposing])
+  }, [frame.id, iframeRef, setProbe, setProbeState, setComposing])
 
   /* ---- inline text editing ---- */
-  /* a script in the document it shows, a component's framework script included */
-  const canEdit = !!frame.html && !streaming && !frame.locked && !readOnly && !/<script/i.test(composed)
+  const canEdit = editable && !frame.locked && !readOnly
 
   /* `selected`: the picked layers to go in from, the ones picked now unless given */
   async function enterGroup(at: { x: number; y: number }, selected = pickedHere(frame.id)): Promise<boolean> {
@@ -181,25 +195,31 @@ export function useFrameEditing({
     if ('x' in where && (await enterGroup(where))) return
     const canvasId = useStore.getState().canvas?.id
     const pageId = useStore.getState().activePageId
+    const live = () => useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+    const isOvertaken = () => {
+      const state = useStore.getState()
+      const now = live()
+      return (
+        request !== editRequest.current ||
+        state.canvas?.id !== canvasId ||
+        state.activePageId !== pageId ||
+        state.tool !== 'select' ||
+        !state.selectedIds.includes(frame.id) ||
+        !now ||
+        now.locked ||
+        now.hidden
+      )
+    }
+    /* A path and a crop are edited in the document they were read from. A text is not read here: the answer to the save
+       of the one before may come in meanwhile. */
+    const isReadFromNow = () => live()?.html === frame.html
     const path = await loadPathEdit(frame, where)
     // The path can answer before the second press selects its frame. A later
     // selection of the same frame must not revive a cancelled double-click.
     if (path && !selected && press && !(await press.selectionHandled)) return
-    const state = useStore.getState()
-    const live = state.canvas?.frames.find((f) => f.id === frame.id)
-    if (
-      request !== editRequest.current ||
-      state.canvas?.id !== canvasId ||
-      state.activePageId !== pageId ||
-      state.tool !== 'select' ||
-      !state.selectedIds.includes(frame.id) ||
-      live?.html !== frame.html ||
-      live.locked ||
-      live.hidden
-    )
-      return
+    if (isOvertaken()) return
     if (path) {
-      if (linkedLayers(frame, [path.selector])) return
+      if (!isReadFromNow() || linkedLayers(frame, [path.selector])) return
       select(frame.id)
       closePopovers()
       clearHover()
@@ -207,32 +227,20 @@ export function useFrameEditing({
       return
     }
     const crop = await loadImageCrop(frame, where)
-    const afterCropState = useStore.getState()
-    const afterCropLive = afterCropState.canvas?.frames.find((f) => f.id === frame.id)
-    if (
-      request !== editRequest.current ||
-      afterCropState.canvas?.id !== canvasId ||
-      afterCropState.activePageId !== pageId ||
-      afterCropState.tool !== 'select' ||
-      !afterCropState.selectedIds.includes(frame.id) ||
-      afterCropLive?.html !== frame.html ||
-      afterCropLive.locked ||
-      afterCropLive.hidden
-    )
-      return
+    if (isOvertaken()) return
     if (crop) {
-      if (linkedLayers(frame, [crop.selector])) return
+      if (!isReadFromNow() || linkedLayers(frame, [crop.selector])) return
       select(frame.id)
       closePopovers()
       clearHover()
       setCropEdit(crop)
-    } else if (canEdit) enterEdit('x' in where ? where : undefined)
+    } else if (canEdit) await enterEdit('x' in where ? where : undefined)
   }
 
   const textTool = tool === 'text'
   useEffect(() => {
     if (!textTool || !canEdit) return
-    setTextEditor(frame.id, (at) => enterEdit(at, true))
+    setTextEditor(frame.id, (at) => void enterEdit(at, true))
     return () => setTextEditor(frame.id, null)
   })
   useEffect(() => {
@@ -241,13 +249,32 @@ export function useFrameEditing({
     return () => setOpenTextEdit(frame.id, null)
   })
 
-  function enterEdit(at?: { x: number; y: number }, caret = false) {
+  /* ends the text edit this hook began last, once its last save is here */
+  const endText = useRef(() => {})
+  useEffect(() => {
+    const end = () => endText.current()
+    return end
+  }, [])
+
+  async function enterEdit(at?: { x: number; y: number }, caret = false) {
+    const request = ++editRequest.current
+    const live = () => useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+    const html = live()?.html
+    /* A text is known by where it stands in the document shown, so that has to be the frame as it is now. One on its way
+       there is waited for. */
+    if (html === undefined || !(await frameShows(frame.id, html))) return
+    const state = useStore.getState()
+    const now = live()
+    if (request !== editRequest.current || now?.html !== html || now.locked || now.hidden) return
+    if (state.pendingFrames[frame.id] || !canEditOpenCanvas(state)) return
+
     select(frame.id)
     closeElementPopovers()
     clearHover()
     /* A fast double-click can precede the delayed single-click probe.
        Resolve its element now so the properties panel opens in that case too. */
     if (at) probeForEdit(at)
+    endText.current = beginTextEdit(frame.id)
     setEditing(true)
     /* the keyboard goes to the frame's document, so the next keys type into
        the text rather than reach the canvas's shortcuts (T, R, …). The
@@ -279,11 +306,15 @@ export function useFrameEditing({
   const latestExit = useRef(0)
   const settleEdit = useCallback(() => {
     const exit = ++latestExit.current
+    const end = endText.current
+    if (textGone.current) select(null)
+    textGone.current = false
     setSuspendPost(true)
     void requestFrame(frame.id, 'doop:settle', {}).then(() => {
+      end()
       if (latestExit.current === exit) setSuspendPost(false)
     })
-  }, [frame.id, setSuspendPost])
+  }, [frame.id, setSuspendPost, select])
   function exitEdit() {
     postToFrame(iframeRef.current?.contentWindow, { type: 'doop:edit', on: false })
     reclaimFocus()
@@ -349,8 +380,12 @@ export function useFrameEditing({
   /* so does a lock arriving from a collaborator (or an agent) mid-session:
      what was typed so far is flushed by the exit, nothing more lands */
   useEffect(() => {
-    if ((frame.locked || readOnly) && editing) exitEdit()
-  }, [frame.locked, readOnly]) // oxlint-disable-line react-hooks/exhaustive-deps
+    if ((frame.locked || viewOnly) && editing) exitEdit()
+  }, [frame.locked, viewOnly]) // oxlint-disable-line react-hooks/exhaustive-deps
+  /* and a frame that cannot be edited any more: it is shown once nothing is open there, and nothing is selected */
+  useEffect(() => {
+    if (editing && !editable) select(null)
+  }, [editing, editable, select])
 
   return {
     canEdit,

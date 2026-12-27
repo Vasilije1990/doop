@@ -53,6 +53,7 @@ import { retainCompactRead, type ResidentRefresh } from './compactResident.ts'
 import { unpackMap } from '../shared/frameMap.ts'
 import { componentsWithoutImports, copyFrames, copySources } from './frameCopies.ts'
 import { keepFrameMap } from './frameMaps.ts'
+import { contentOf, noteContent } from './contentVersion.ts'
 import { noteStoredLength } from './storedText.ts'
 import { reportRender } from './componentRenderReports.ts'
 import { noteRefsUnknown, refsHtmlLoaded } from './actorRefs.ts'
@@ -2233,6 +2234,11 @@ class Store {
       annotation?: boolean
       /** Take the committed stamp. A server property edit also stored the complete row. */
       adopted?: { updatedAt: number; stored?: boolean }
+      /** The HTML says what it said (server/contentVersion.ts): a commit that left it alone, an id for a text someone
+       *  opens. Without it, a commit whose patch names no HTML (it is not in memory) counts as having changed it. */
+      sameContent?: boolean
+      /** who is writing, as they know their own writes (`authorOf`, server/contentVersion.ts) */
+      author?: string
     } = {},
   ): Frame | undefined {
     const frame = this.getFrame(frameId)
@@ -2248,6 +2254,7 @@ class Store {
     checkPropertyCommit(frame.canvasId)
     requireFeeder(frame.canvasId, 'store.updateFrame')
     const before = inTransaction() ? frameState(frame) : undefined
+    const content = contentOf(frame)
     /* a frame moved to another page lands in front there, as Figma does */
     if (patch.pageId !== undefined && patch.pageId !== frame.pageId && patch.z === undefined)
       patch = { ...patch, z: pageMoveZ(pageFrames(c, patch.pageId), frame.z) }
@@ -2264,6 +2271,8 @@ class Store {
         ? annotationVersion(frame.updatedAt)
         : nextVersion(Date.now(), frame.updatedAt)
     if (!opts.annotation) frame.updatedBy = by
+    const contentChanged = !opts.sameContent && (patch.html !== undefined || !!opts.adopted)
+    noteContent(frame, content, contentChanged ? { writer: by, author: opts.author } : undefined)
     const stamp = frame.updatedAt
     const restacked = patch.z !== undefined
     if (before)

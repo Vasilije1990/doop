@@ -14,6 +14,7 @@ import type {
   FrameRequests,
   FrameRequestType,
   ReqId,
+  RuntimePortMessage,
 } from '../frame-runtime/protocol'
 
 export interface LayoutDrop {
@@ -282,9 +283,14 @@ function finishRequest(source: MessageEventSource | null, type: string, reqId: n
   ask.resolve(reply)
 }
 
-/** Arrives on the same private port as the edits undo is waiting for. */
-export function finishFrameSettle(win: Window, reqId: number) {
-  finishRequest(win, 'doop:settle-result', reqId, { type: 'doop:settle-result', reqId })
+/** The answers that come on the private port, in line with the edits made before them. */
+export function finishPortRequest(
+  win: Window,
+  { event, reqId, ...reply }: Extract<RuntimePortMessage, { event: 'settled' | 'shown' }>,
+) {
+  if (typeof reqId !== 'number') return
+  const type = event === 'settled' ? 'doop:settle-result' : 'doop:html-result'
+  finishRequest(win, type, reqId, { type, reqId, ...reply })
 }
 
 /** Hear what the runtime in `from()`'s window posts: its events, and the
@@ -338,6 +344,9 @@ export function noteFrameDocument(frameId: string, html: string | null) {
   else shownDocuments.set(frameId, html)
   documentListeners.get(frameId)?.forEach((cb) => cb())
 }
+
+/** What the frame's runtime shows; undefined while a newer document is on its way there. */
+export const shownDocument = (frameId: string) => shownDocuments.get(frameId)
 
 /** Resolve true once the frame's runtime shows `html`, false if it does not
  *  within the reply timeout. The store can run ahead of the frame's

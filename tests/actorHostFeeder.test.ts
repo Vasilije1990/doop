@@ -44,7 +44,7 @@ vi.mock('../server/actorClient.ts', () => ({
 
 const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
-const { runCanvasWrite } = await import('../server/canvasWrites.ts')
+const { FrameVersionConflict, runCanvasWrite } = await import('../server/canvasWrites.ts')
 const host = await import('../server/actorHost.ts')
 import type { Commit, HostActor } from '../server/actorHost.ts'
 const writers = await import('../server/actorWriters.ts')
@@ -868,6 +868,48 @@ describe('the feeder, as reviewed', () => {
     ).rejects.toThrow(/refused the write \(request\)/)
     expect(played.run).toHaveBeenCalledTimes(1)
     expect(store.getFrame(one!)!.name).toBe(name)
+  })
+
+  describe('a write that lost to another one', () => {
+    /** The actor refuses it: the frame is past the version it names, as of `revision`. */
+    function refusedAt(revision: number) {
+      const frame = store.getFrame(frameIds[0]!)!
+      const refusal = { kind: 'conflict', updatedAt: frame.updatedAt + revision }
+      played.run.mockResolvedValueOnce({ revision, committed: false, answer: { ok: false, revision, refusal } })
+      return runCanvasWrite(canvasId, {
+        type: 'write-frame',
+        frameId: frame.id,
+        patch: { x: 5 },
+        actor: ada,
+        ifUpdatedAt: frame.updatedAt,
+      }).catch((error: unknown) => error)
+    }
+
+    it('is answered with the frame as that one left it, once its commit is in', async () => {
+      host.feederLimits.gapMs = 10_000
+      const lost = refusedAt(11)
+      await vi.waitFor(() => expect(played.run).toHaveBeenCalled())
+      await host.deliver(canvasId, renamed(frameIds[0]!, 'Won', 11))
+      expect(await lost).toBeInstanceOf(FrameVersionConflict)
+      expect(await lost).toMatchObject({ frame: { name: 'Won' } })
+      expect(played.index).not.toHaveBeenCalled()
+    })
+
+    it('has the canvas read again where that commit does not come', async () => {
+      const frame = store.getFrame(frameIds[0]!)!
+      const won = { ...actorFrame(frame.id, '<main><h1>Won</h1></main>'), name: 'Won' }
+      played.index.mockResolvedValue({
+        type: 'frames-index',
+        revision: 11,
+        frames: frameIds.map((id) => ({
+          id,
+          updatedAt: id === frame.id ? won.updatedAt : store.getFrame(id)!.updatedAt,
+          htmlLength: 1,
+        })),
+      })
+      played.renderedFrames.mockResolvedValue(rendered([won], { revision: 11 }))
+      expect(await refusedAt(11)).toMatchObject({ frame: { name: 'Won', html: '<main><h1>Won</h1></main>' } })
+    })
   })
 
   it('takes sign-off as the actor committed it, loaded or not', async () => {

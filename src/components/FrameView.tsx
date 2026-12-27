@@ -50,7 +50,9 @@ export const FrameView = memo(function FrameView({
   const tool = useStore((s) => s.tool)
   /* a view or comment link: the frame can be selected and looked at, never
      moved, resized or edited — the server refuses those writes anyway */
-  const readOnly = useStore((s) => !canEditOpenCanvas(s) || !!s.pendingFrames[frame.id])
+  const viewOnly = useStore((s) => !canEditOpenCanvas(s))
+  /* nor is anything begun on a frame whose HTML is on its way, after each save of it too */
+  const readOnly = useStore((s) => viewOnly || !!s.pendingFrames[frame.id])
   const flash = useStore((s) => s.flashes[frame.id])
   const stream = useStore((s) => s.streams[frame.id])
   const editors = useFrameEditors(frame.id)
@@ -58,7 +60,7 @@ export const FrameView = memo(function FrameView({
      meanwhile, and the selection outline follows the element */
   const [resizing, setResizing] = useState(false)
   const session = useFrameEditSession()
-  const { editing, suspendPost } = session
+  const { editing } = session
 
   const remoteEditor = editors[0]
 
@@ -71,10 +73,9 @@ export const FrameView = memo(function FrameView({
     iframeRef,
     surfaceRef,
     streaming: !!stream,
-    editing,
-    suspendPost,
+    session,
   })
-  const { runtimeReady, html, composed, runtimeDocument, isDocumentCurrent } = frameDocument
+  const { runtimeReady, html, editable, runtimeDocument, isDocumentCurrent } = frameDocument
   const [composing, setComposing] = useState(false)
 
   const selection = useFrameSelection({
@@ -104,10 +105,11 @@ export const FrameView = memo(function FrameView({
     iframeRef,
     surfaceRef,
     selected,
+    viewOnly,
     readOnly,
     tool,
     streaming: !!stream,
-    composed,
+    editable,
     session,
     selection,
     elementMove,

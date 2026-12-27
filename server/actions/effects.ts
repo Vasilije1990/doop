@@ -12,7 +12,6 @@ import {
   type ServerMessage,
   type TaskFeedback,
 } from '../../shared/types.ts'
-import type { AgentBrand } from '../../shared/agentBrand.ts'
 import { emitCanvasEvent } from '../events.ts'
 
 type Broadcast = (canvasId: string, msg: ServerMessage, excludeClientId?: string) => void
@@ -141,7 +140,7 @@ export function logActivity(canvasId: string, actor: Actor, message: string, fra
 
 export function resolveActor(
   raw:
-    | { name?: string; kind?: string; clientId?: string; owner?: string; brand?: AgentBrand; agentKey?: string }
+    | (Partial<Pick<Actor, 'name' | 'clientId' | 'tab' | 'owner' | 'brand' | 'agentKey'>> & { kind?: string })
     | undefined,
 ): Actor {
   const kind = raw?.kind === 'agent' ? 'agent' : raw?.kind === 'user' ? 'user' : 'agent'
@@ -151,6 +150,7 @@ export function resolveActor(
     kind,
     color: colorFor(name),
     clientId: raw?.clientId,
+    ...(raw?.tab ? { tab: raw.tab } : {}),
     owner: raw?.owner,
     brand: raw?.brand,
     ...(kind === 'agent' && raw?.agentKey ? { agentKey: raw.agentKey } : {}),

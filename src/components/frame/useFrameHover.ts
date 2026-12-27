@@ -113,9 +113,9 @@ export function useFrameHover({ frame, iframeRef, runtimeReady, runtimeDocument,
       if (cancelled || selector !== layerHover || hovered?.frameId !== frame.id || hovered.selector !== layerHover)
         return
       /* the tag of the selector's last step: "section:nth-of-type(2)" → "section" */
-      const tag = (selector.split('>').at(-1) ?? '').trim().split(/[:.#[]/)[0] ?? ''
+      const [tag = ''] = /^(?:\\.|[^\\:.#[])*/.exec((selector.split('>').at(-1) ?? '').trim()) ?? []
       hoverKey.current = null
-      setHover(rect ? { tag, selector, rect } : null)
+      setHover(rect ? { tag: tag.replaceAll('\\', ''), selector, rect } : null)
     })
     return () => {
       cancelled = true

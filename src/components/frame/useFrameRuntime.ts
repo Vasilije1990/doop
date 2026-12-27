@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { rotateVector } from '../../../shared/frameRotation'
 import type { Frame } from '../../../shared/types'
-import type { RuntimePortMessage } from '../../frame-runtime/protocol'
+import type { NamedText, RuntimePortMessage, TextMarkup } from '../../frame-runtime/protocol'
 import { unpark } from '../../hooks/use-parked-frames'
 import { useStore } from '../../lib/store'
 import { useCamera } from '../../lib/camera'
 import {
-  finishFrameSettle,
+  finishPortRequest,
   onFrameMessage,
   postToFrame,
   registerFrameWindow,
@@ -19,12 +19,21 @@ interface RuntimeOptions {
   layoutZoom: number
   iframeRef: React.RefObject<HTMLIFrameElement | null>
   surfaceRef: React.RefObject<HTMLDivElement | null>
-  onEdit: (html: string, discrete: boolean, edit: number | null) => void
+  onEdit: (html: string, discrete: boolean, edit: number | null, text?: TextMarkup) => void
+  onTextNamed: (text: NamedText) => void
   onReady: () => void
 }
 
 /** The port belongs to the mounted iframe. Document updates reuse the same connection. */
-export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEdit, onReady }: RuntimeOptions) {
+export function useFrameRuntime({
+  frame,
+  layoutZoom,
+  iframeRef,
+  surfaceRef,
+  onEdit,
+  onTextNamed,
+  onReady,
+}: RuntimeOptions) {
   /* the iframe's place in the frame, which it leaves while parked (useParkedFrames) */
   const homeRef = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
@@ -39,6 +48,7 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
   const runtimePort = useRef<MessagePort | null>(null)
 
   const saveEdit = useEffectEvent(onEdit)
+  const nameText = useEffectEvent(onTextNamed)
   const resetDocument = useEffectEvent(onReady)
   const sentCursor = useRef<string | null>(null)
   const syncCursor = useCallback(() => {
@@ -77,13 +87,11 @@ export function useFrameRuntime({ frame, layoutZoom, iframeRef, surfaceRef, onEd
          the iframe to be focused. */
       if (relay?.event === 'edited') {
         if (typeof relay.html === 'string')
-          saveEdit(relay.html, relay.discrete === true, typeof relay.edit === 'number' ? relay.edit : null)
+          saveEdit(relay.html, relay.discrete === true, typeof relay.edit === 'number' ? relay.edit : null, relay.text)
         return
       }
-      if (relay?.event === 'settled') {
-        if (typeof relay.reqId === 'number') finishFrameSettle(iframe.contentWindow, relay.reqId)
-        return
-      }
+      if (relay?.event === 'text-named') return nameText(relay)
+      if (relay?.event === 'settled' || relay?.event === 'shown') return finishPortRequest(iframe.contentWindow, relay)
       if (relay?.event === 'edit-click') {
         useStore.getState().setOpenCommentThread(null)
         return

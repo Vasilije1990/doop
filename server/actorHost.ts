@@ -1,4 +1,5 @@
 import { reportRender } from './componentRenderReports.ts'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { nanoid } from 'nanoid'
 import { actors } from './actorClient.ts'
 import { newIdSeed } from '../shared/elementId.ts'
@@ -267,7 +268,10 @@ async function runAwaited(
   }
   const result = await send()
   if ('refused' in result) throw new ActorRefusedError(canvasId, result.refused.kind)
-  if (!result.committed) return refusedAnswer(canvasId, command, result.answer)
+  if (!result.committed) {
+    if (!result.answer.ok && result.answer.refusal.kind === 'conflict') await reach(canvasId, result.answer.revision)
+    return refusedAnswer(canvasId, command, result.answer)
+  }
   /* its event, filed first, read what the server knew before it was applied: the reply's
      answer reads the same */
   if (awaited.filed) Object.assign(before, awaited.filed)
@@ -294,6 +298,8 @@ export type Filing = {
   property?: boolean
   /** a deliberate whole-document write (set_frame_html): always opens a history burst */
   replace?: boolean
+  /** an id for a text someone opens (`StampElementIdCommand.typist`): no change of the design to anyone */
+  opened?: boolean
   /** an approval's person and agent */
   approval?: {
     status: import('../shared/frameStatuses.ts').FrameStatus
@@ -787,7 +793,7 @@ function fileFrame(
   const patch = changedFields(before, after)
   if (!htmlLoaded(frame)) {
     if (how.kind === 'annotation' && !Object.keys(patch).length) {
-      actions.adoptUnloadedAnnotation(entry.id, after.updatedAt, how.actor)
+      actions.adoptUnloadedAnnotation(entry.id, after.updatedAt, how.actor, how.opened)
       return
     }
     /* its HTML is not in memory: its fields alone, and the version from what was replaced */
@@ -822,7 +828,7 @@ function fileFrame(
   )
     return
   if (how.kind === 'annotation' && document !== undefined) {
-    actions.adoptAnnotation(entry.id, document, after.updatedAt, how.actor)
+    actions.adoptAnnotation(entry.id, document, after.updatedAt, how.actor, how.opened)
     return
   }
   if (how.kind === 'restore' && how.restore) {
@@ -833,6 +839,7 @@ function fileFrame(
   if (document !== undefined) patch.html = document
   actions.updateFrame(entry.id, patch, how.actor, {
     adopted: { updatedAt: after.updatedAt, ...(how.property ? { property: true } : {}) },
+    sameContent: !entry.htmlChanged,
     ...(how.replace ? { replace: true } : {}),
   })
 }
@@ -1173,6 +1180,22 @@ export function catchUpTo(canvasId: string, revision: number) {
   }, feederLimits.gapMs)
   timer.unref?.()
 }
+
+/**
+ * Resolves once memory holds the canvas as of `revision`, or could not be brought to it: a write the actor refused
+ * because the frame had moved on is answered with that frame, and its sender looks at what it says now. The commit it
+ * lost to is on its way here, and is given the grace `catchUpTo` gives one.
+ */
+async function reach(canvasId: string, revision: number) {
+  const behind = () => (appliedRevision(canvasId) ?? -1) < revision
+  const until = Date.now() + feederLimits.gapMs
+  while (behind() && Date.now() < until) await sleep(REACH_POLL_MS)
+  /* the lane has said why, where it could not read the canvas */
+  if (behind()) await recover(canvasId).catch(() => {})
+}
+
+/** How often a write that lost to another looks whether that one is in memory. */
+const REACH_POLL_MS = 20
 
 function recoverLater(canvasId: string) {
   void recover(canvasId).catch((error: unknown) =>

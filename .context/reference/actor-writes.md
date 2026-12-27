@@ -133,7 +133,8 @@ page: [INDEX.md](INDEX.md).
   and the server is out of its path. The actor runs the `edit` as the `write-frame` command the app API's save
   runs (`editAsCommand`, the code `run` runs, one transaction), the patch being `shared/actorEdits.ts`'s
   `ACTOR_EDIT_FIELDS` (the raw edit's fields and a rotation, normalised as the route does, null straightening; a page
-  move always goes through the app API, which holds the page list current) and its `ifUpdatedAt` the version check,
+  move always goes through the app API, which holds the page list current) and its `ifUpdatedAt` the version check
+  (settled as the edit first goes out, since opening the socket takes a while, and the same on every try),
   and answers that browser alone (`edited`, the frame as memory holds it, its fields and version alone when the
   edit left the HTML alone, which renders nothing, or when it cannot be read back) or with an error whose `code` it acts on: `conflict` carries the frame as it stands, which
   `api.updateFrame` turns into the app API's 409 (`EditConflict`); anything else (`needs`, a component a workspace
@@ -143,7 +144,7 @@ page: [INDEX.md](INDEX.md).
   Every edit carries one request id from first try to
   last, kept with the commit and its event in `browser_edits` (apart from `write_requests`; 500, a day): an edit
   whose answer was lost (a timeout, a closed socket) is sent again under it on a fresh socket, then through the app
-  API with `requestId`, which on an actor canvas hands it to the actor (`CanvasActor.browserEdit`,
+  API with `requestId` (the app API alone once the page is left, when no socket opens any more), which on an actor canvas hands it to the actor (`CanvasActor.browserEdit`,
   `server/actorBrowserEdits.ts` `editThroughActor`, before the route's own version check; 10 s in all with one
   retry, else a 503 with `Retry-After`, which the browser sends again after that wait under the same id, three
   tries in all, `sendUnderRequestId` in `src/lib/api.ts`; a 409 carries the frame only whole). A repeat under a kept id is answered `repeated`, so it is never written twice. The `committed-write` of a browser's edit carries

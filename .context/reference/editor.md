@@ -8,7 +8,7 @@ page: [INDEX.md](INDEX.md).
 
 - Element ids (`shared/elementId.ts`): anything outside a frame that points at an element
   inside it uses the element's `data-doop-id` attribute, stamped into the frame HTML the first
-  time something needs it (a comment, an element link, a layer rename, whose undo and redo find the element by it) and kept by agents like every other
+  time something needs it (a comment, an element link, a text opened to type in, a layer rename, whose undo and redo find the element by it) and kept by agents like every other
   `data-doop-*` attribute. The server stamps (`shared/elementIds.ts`, parse5 by source offset, shared with the canvas actor's dry run,
   so nothing else is re-serialized; `actions.ensureElementId`, exposed as
   `POST /api/frames/:id/element-id` to the comment role) as an annotation: `store.updateFrame`'s
@@ -50,6 +50,37 @@ page: [INDEX.md](INDEX.md).
   the sandboxed document's own `focus()` on the text often cannot take the keyboard without a click
   of its own, so typed letters ran the canvas's tool keys (T, R…). Tests:
   `textEditTyping.browser.test.ts`, the double-click case in `drawingShapes.browser.test.ts`.
+- What is typed in a text is saved as that one element (`src/lib/textEdits.ts`, `src/frame-runtime/save.ts`), so what
+  others change in the rest of the frame meanwhile stays. The element is named by its `data-doop-id`. A text without one
+  gets it as it is opened: the runtime picks the id and says where the text stands (`text-named`; a path counted from
+  the body, since a design may repeat an HTML id). `PATCH /api/frames/:id/elements/:elementId`
+  (`server/routes/frameElements.ts`, the `edit-element` canvas write, `shared/elementEdit.ts`) takes what the element
+  says now (`html`), what it said before (`was`) and, until the server has given it its id, that place with the version
+  this editor read (`at`). Nothing is written (409) when the text is gone or no longer says what `was` there, or when it
+  has no id yet and the frame's HTML was changed after that version from anywhere but this tab, since nobody can then
+  say which text is meant.
+  The frame goes on showing what others change in it while a text is open (`showDocument` in `src/frame-runtime/edit.ts`, `Staying` in
+  `morph.ts`): the newer document is laid around the open text, which stays as it is here, with its caret. The document
+  names the last of the runtime's edits it holds (`basis`). One that lacks an edit made outside the open text is refused
+  (`outdated`) and sent again. If all that was typed is saved and somebody else has changed the text since, their
+  version is taken, and the same characters stay selected in it. If both changed it at once, the person's version is
+  sent again without `was`, and a notice says that it was kept. An agent's edit of most of the frame, which is played
+  back otherwise, is shown at once while somebody types there.
+  The text is closed when a newer document does not have it, has it twice, or has it locked, hidden or in a component
+  instance. Nothing is selected then, so that ⌫ deletes no layer and no frame, and a notice says so if typed words were
+  lost with it. The click that opened a text counts once more if nothing was typed and the same text stands there.
+  Some texts are saved with their whole document, as every other edit is: one in or holding a component instance, one
+  that shares its id with another element, one whose markup says something else when it is read by itself (a list in a
+  button in a `<p>`), and the first one after a save that failed, whose change the server has not got.
+  `src/lib/saveTurns.ts` keeps the saves in the order they were made: an element's waits for the answer to the one
+  before it, and goes out at once when the page is left (`src/lib/leaving.ts`).
+  Undo and redo (`element` entries in `history/entries.ts`) send what the element says now as `was`: once it says
+  something else, or is gone, nothing is changed and a notice says why. Undoing from the canvas ends an open text edit
+  first, except for a layer rename. The room is told that somebody types (`typing`), so that no agent redesigns the frame
+  meanwhile ([agents.md](agents.md)). Tests: `textEdits.test.ts`, `overlappingEdits.browser.test.ts` (a person and an
+  agent in one frame), the newer documents in `richText.browser.test.ts` (the runtime alone),
+  `rewriteElement.browser.test.ts` (the page and the server come to the same document),
+  `frameElements.server.test.ts`, `elementEdit.fast.test.ts`, `saveTurns.fast.test.ts`.
 - Page links are `/c/<canvasId>?page=<pageId>` (`src/lib/pageLink.ts`, pure). `openingPageId` opens
   the linked frame's page, then the named page, then the default (the first page, or a library's
   components page). Missing targets fall through. When a link names no page, frame, element or

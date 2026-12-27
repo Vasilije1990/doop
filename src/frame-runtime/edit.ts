@@ -1,35 +1,33 @@
 import { bleed, viewX } from './bleed'
 import { isTrusted, postToEditor, sendToEditor, runtimePort } from './channel'
+import { isLocked } from './dom'
 import { candidate } from './textCandidate'
-import { hitInfo, type HitInfo } from './hit'
-import { serialize } from './serialize'
+import { render } from './morph'
+import { savedDocument } from './serialize'
+import {
+  asRead,
+  editsSent,
+  endTextSaves,
+  holdsAllEdits,
+  normalized,
+  postActive,
+  postNamed,
+  savedText,
+  saveTextAs,
+  saveTextSoon,
+} from './save'
 import { applyCursor } from './sheets'
 import { normalizeTextParagraph, paragraphStyleDiff, prepareText } from './paragraphs'
 import { activeEl, editing, forgetTextRange, postTextState, setActiveElement, setEditing } from './textSelection'
-import { clearTimeout, setTimeout } from './timers'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { elementIdSelector, isElementId, newElementId } from '../../shared/elementId'
 
 /* Inline text editing. The parent flips edit mode on. Instead of designMode
    (which makes the whole document a caret trap), we hit-test: hovering a
    text-bearing element outlines it, clicking makes JUST that element
-   editable with the caret placed at the click point. Edits
-   debounce-serialize back to the parent, which saves them through the
-   normal frame-update path. */
-
-/** a typed edit's save, waiting for the typing to pause */
-export let editTimer: number | null = null
-
-/* The displayed document can fall behind the canvas during a text edit.
-   Only flush it on exit if this session actually changed something. */
-let editedInSession = false
-
-/* a typed edit's save still waiting: dropped, for a save that covers it */
-export function dropPendingTextSave(): boolean {
-  if (!editTimer) return false
-  clearTimeout(editTimer)
-  editTimer = null
-  return true
-}
+   editable with the caret placed at the click point. Edits go back to the
+   parent once the typing pauses (save.ts). Meanwhile the document goes on
+   taking what others change in it: only the open text is held (showDocument). */
 
 /* the edited element's outline is the parent's (its selection hairline,
    drawn over the frame from the hit rect): in here only the caret cursor,
@@ -49,11 +47,12 @@ function clearHover(): void {
 
 export function deactivate(): void {
   if (!activeEl) return
-  const normalized = normalizeTextParagraph(activeEl, paragraphStyleDiff(activeEl))
-  if (normalized !== activeEl) {
-    setActiveElement(normalized)
+  const retagged = normalizeTextParagraph(activeEl, paragraphStyleDiff(activeEl))
+  if (retagged !== activeEl) {
+    setActiveElement(retagged)
     postActive() // keep the selected layer's selector in sync with its new tag
   }
+  endTextSaves()
   activeEl.removeAttribute('contenteditable')
   activeEl.removeAttribute('data-v-active')
   setActiveElement(null)
@@ -63,17 +62,6 @@ export function deactivate(): void {
   const sel = getSelection()
   if (sel) sel.removeAllRanges()
   postActive()
-}
-
-/* tell the parent which element is selected for editing, so it can anchor
-   the text formatting bar to it */
-function activeInfo(): HitInfo | null {
-  return activeEl ? hitInfo(activeEl) : null
-}
-
-function postActive(): void {
-  postToEditor({ type: 'doop:active', hit: activeInfo() })
-  postTextState()
 }
 
 export function placeCaret(x: number, y: number): void {
@@ -95,14 +83,150 @@ export function placeCaret(x: number, y: number): void {
   }
 }
 
+/* The id the open text is saved by, given to it here if it has none; the editor hears where that was, to give it the same
+   one in the frame. Text in a component's instance is that component's, and an id two elements share names neither. */
+function identify(el: HTMLElement): void {
+  if (!runtimePort || el.closest(instance) || el.querySelector(instance)) return
+  const holding = (id: string) => document.querySelectorAll(elementIdSelector(id)).length
+  let id = el.getAttribute(DOOP_ATTR.id)
+  if (id === null) {
+    do id = newElementId()
+    while (holding(id))
+    el.setAttribute(DOOP_ATTR.id, id)
+    postNamed(id)
+  } else if (!isElementId(id) || holding(id) > 1) return
+  saveTextAs(id, el)
+}
+
+/* The click that opened the text: where, the text as it was then, and how many edits had been sent. */
+interface OpeningClick {
+  x: number
+  y: number
+  markup: string
+  box: DOMRect
+  edits: number
+}
+let opening: OpeningClick | null = null
+
+/* The text that is where `click` was, while it looks as the one clicked did. */
+function clickedAgain({ x, y, markup, box }: OpeningClick): HTMLElement | null {
+  const el = editableText(document.elementFromPoint(viewX(x), viewX(y)))
+  if (!el || el.outerHTML !== markup) return null
+  const now = el.getBoundingClientRect()
+  return now.x === box.x && now.y === box.y && now.width === box.width && now.height === box.height ? el : null
+}
+
+/* What is selected in the open text, counted in characters, to be selected again in the element that takes its place. */
+function selectedIn(text: Element): (now: Element) => void {
+  const selection = getSelection()
+  if (!selection || !text.contains(selection.anchorNode) || !text.contains(selection.focusNode)) return () => {}
+  const charactersTo = (node: Node, offset: number) => {
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    range.setEnd(node, offset)
+    const before = range.cloneContents()
+    return before.textContent!.length + before.querySelectorAll('br').length
+  }
+  const anchor = charactersTo(selection.anchorNode!, selection.anchorOffset)
+  const focus = charactersTo(selection.focusNode!, selection.focusOffset)
+  return (now) => getSelection()!.setBaseAndExtent(...characterAt(now, anchor), ...characterAt(now, focus))
+}
+
+function characterAt(text: Element, count: number): [Node, number] {
+  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const isBreak = node.nodeName === 'BR'
+    const length = isBreak ? 1 : (node.nodeValue?.length ?? 0)
+    if (isBreak && !count) return [node.parentNode!, [...node.parentNode!.childNodes].indexOf(node as ChildNode)]
+    if (!isBreak && node.nodeType === 3 && count <= length) return [node, count]
+    count -= length
+  }
+  return [text, text.childNodes.length]
+}
+
+/** Show a newer document, which holds this runtime's edits up to `edit`; `shown` tells the editor. The open text stays
+ *  as it is here, typing and caret included, unless all of it was saved and somebody else has changed it since. */
+export function showDocument(doc: Document, edit: number | undefined, shown: () => void): void {
+  const text = activeEl
+  if (!text) {
+    render(doc)
+    if (editing) wearEditStyle()
+    return shown()
+  }
+  let there = openTextIn(doc)
+  if (!there) return showWithoutText(text, doc, shown)
+  const { id, said } = savedText!
+  const changed = holdsAllEdits(edit) && !there.isEqualNode(said)
+  if (changed) {
+    saveTextAs(id, there)
+    mark(there)
+  } else {
+    const kept = text.cloneNode(true) as HTMLElement
+    there.replaceWith(kept)
+    there = kept
+  }
+  const select = selectedIn(text)
+  /* the keyboard can be in the editor's panels */
+  const focused = document.hasFocus() && document.activeElement === text
+  render(doc, { here: text, there })
+  wearEditStyle()
+  shown()
+  /* the same element, unless what it stands in has become another */
+  const now = document.querySelector<HTMLElement>(elementIdSelector(id))!
+  if (now !== text || changed) {
+    setActiveElement(now)
+    prepareText(now)
+    if (focused) now.focus({ preventScroll: true })
+    select(now)
+  }
+  if (isLocked(now) || now.closest(`[${DOOP_ATTR.hidden}],${instance}`)) closeForGood()
+  else postActive(true)
+}
+
+/* The open text in a newer document. Null when it is not there, when nobody can say which it is, and when it would not
+   read as the one element it is here, since the document has its parts then. */
+function openTextIn(doc: Document): HTMLElement | null {
+  if (!savedText) return null
+  const selector = elementIdSelector(savedText.id)
+  const [found, another] = doc.querySelectorAll<HTMLElement>(selector)
+  if (!found || another) return null
+  const root = savedDocument()
+  const text = normalized(root.querySelector(selector)!)
+  return asRead(root).querySelector(selector)?.isEqualNode(text) ? found : null
+}
+
+/* If nothing was typed, the click that opened the text counts for what is there now, but only once: a document may be
+   behind time and again. */
+function showWithoutText(text: HTMLElement, doc: Document, shown: () => void): void {
+  const click = opening && holdsAllEdits(opening.edits) ? opening : null
+  const select = selectedIn(text)
+  deactivate()
+  render(doc)
+  wearEditStyle()
+  shown()
+  const again = click && clickedAgain(click)
+  if (!again) return closeForGood()
+  activate(again, click.x, click.y, true)
+  select(again)
+  opening = null
+}
+
+/* Not closed by the person, who never picked what stands there now. */
+function closeForGood(): void {
+  deactivate()
+  postToEditor({ type: 'doop:active', hit: null, gone: true })
+}
+
 export function activate(el: HTMLElement, x: number, y: number, keepSelection: boolean): void {
   if (activeEl !== el) {
     deactivate()
     setActiveElement(el)
     el.removeAttribute('data-v-hover')
-    el.setAttribute('data-v-active', '1')
+    const [markup, box] = [el.outerHTML, el.getBoundingClientRect()]
+    identify(el)
+    opening = { x, y, markup, box, edits: editsSent }
+    mark(el)
     prepareText(el)
-    el.contentEditable = 'true'
     el.focus({ preventScroll: true })
     postActive()
   }
@@ -110,6 +234,11 @@ export function activate(el: HTMLElement, x: number, y: number, keepSelection: b
      drag ends in a click carrying the range it swept — placing a caret
      here would collapse either the instant it appears */
   if (!keepSelection && !hasRangeIn(el)) placeCaret(x, y)
+}
+
+function mark(text: HTMLElement): void {
+  text.setAttribute('data-v-active', '1')
+  text.contentEditable = 'true'
 }
 
 /* a double-click edits the whole text at once: every character selected,
@@ -125,21 +254,6 @@ export function selectAllIn(el: Element): void {
 function hasRangeIn(el: Element): boolean {
   const s = getSelection()
   return !!s && !s.isCollapsed && el.contains(s.anchorNode) && el.contains(s.focusNode)
-}
-
-/** how many edited documents this runtime has sent: the editor names the one
- *  a document it sends back was built from (see doop:html in commands.ts) */
-export let editsSent = 0
-
-/** the document goes to the editor's save path; discrete marks one undo step */
-export function postEdited(discrete?: boolean): void {
-  if (editing) editedInSession = true
-  if (runtimePort) {
-    editsSent++
-    sendToEditor({ event: 'edited', html: serialize(), discrete: discrete === true, edit: editsSent })
-  }
-  /* typing can move/grow the element — keep the parent's toolbar anchored */
-  if (editing && activeEl) postActive()
 }
 
 let protectInstances = false
@@ -166,20 +280,22 @@ export function setEdit(on: boolean, protect = false): void {
   if (on === editing) return
   setEditing(on)
   applyCursor()
-  if (on) {
-    editedInSession = false
-    const st = document.createElement('style')
-    st.setAttribute('data-v-edit', '')
-    st.textContent = EDIT_CSS
-    document.head.appendChild(st)
-  } else {
-    dropPendingTextSave()
+  if (on) wearEditStyle()
+  else {
     deactivate()
     clearHover()
     const st2 = document.querySelector('style[data-v-edit]')
     if (st2 && st2.parentNode) st2.parentNode.removeChild(st2)
-    if (editedInSession) postEdited()
   }
+}
+
+/* a new document comes without it */
+function wearEditStyle(): void {
+  if (document.querySelector('style[data-v-edit]')) return
+  const st = document.createElement('style')
+  st.setAttribute('data-v-edit', '')
+  st.textContent = EDIT_CSS
+  document.head.appendChild(st)
 }
 
 /** edit mode ended from inside the frame: the editor hears it as Escape */
@@ -244,11 +360,9 @@ export function installEdit(): void {
 
   document.addEventListener('input', () => {
     if (!editing || !activeEl) return
-    editedInSession = true
     activeEl.setAttribute(DOOP_ATTR.text, '')
     postTextState()
-    if (editTimer) clearTimeout(editTimer)
-    editTimer = setTimeout(postEdited, 400)
+    saveTextSoon(400)
   })
 
   document.addEventListener(

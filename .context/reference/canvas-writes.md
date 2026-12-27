@@ -68,7 +68,7 @@ page: [INDEX.md](INDEX.md).
   every U+0000 out of the command's strings (`shared/nulBytes.ts`: Postgres stores none, so a frame holding
   one failed every save and was lost at the next restart). It is a typed
   command carrying intent (`create-frame`, `write-frame`, `edit-frame-html` with its find and
-  replace, `frame-meta`, `restack-frames`, `set-approval`, `agent-approval`, `delete-frame`,
+  replace, `edit-element` with the element's id and new markup, `frame-meta`, `restack-frames`, `set-approval`, `agent-approval`, `delete-frame`,
   `restore-version`, `stamp-element-id`, `copy-page` (a page with its frames, from
   `actions.duplicatePage`), and for streams `append-frame-html`,
   `settle-stream`, `close-stream`, and for tokens `create-tokens`, `set-tokens` (a rename rewrites
@@ -86,7 +86,8 @@ page: [INDEX.md](INDEX.md).
   `undoRequest` in `server/middleware/errors.ts`; MCP and resident tool calls), so a
   rejection undoes the operation. The entry refuses a frame on another canvas than `canvasId`
   (`CanvasMismatchError`) and enforces a command's `ifUpdatedAt` as it writes
-  (`FrameVersionConflict`, answered over REST as the 409 `requireFrame` gives). A canvas kept in an
+  (`FrameVersionConflict`, answered over REST as the 409 `requireFrame` gives). On an actor canvas a version newer
+  than the frame here goes on to the actor, which a browser reads from and which can be ahead. A canvas kept in an
   actor has its commands sent there, a new one's once its actor is seeded ([actor-writes.md](actor-writes.md)); every other
   canvas's host is local: the actions above, which still write synchronously when called, so writes, undo and
   `afterCommit` are as before. Routed: the REST frame routes, MCP and resident frame tools,

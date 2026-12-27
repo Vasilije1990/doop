@@ -86,7 +86,8 @@ export interface FrameRequests {
     send: { selector: string; phase: 'begin' | 'commit' | 'cancel'; followers: string[] }
     reply: { info: ElementInfo | null }
   }
-  /** show this document; `basis` is the edit a document built from one of the runtime's own was made from */
+  /** show this document; `basis` is the runtime's last edit in it, for one that must not take a later edit back. During
+   *  a text edit only such a one is shown, around the open text, and it is answered over the port, as `shown` */
   'doop:html': { send: { html: string; basis?: number }; reply: { outdated?: true } }
   /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
   'doop:text-format': {
@@ -187,8 +188,9 @@ interface FrameEvents {
   'doop:text-selection': NoFields
   /** which formats the edited text's selection wears */
   'doop:text-state': { state: TextFormatState }
-  /** the element being edited, or null */
-  'doop:active': { hit: HitInfo | null }
+  /** the element being edited, or null. A newer document was shown when it is the `same` one, which can stand somewhere
+   *  else by now, and when it is `gone`, closed since nobody can say which it is there */
+  'doop:active': { hit: HitInfo | null; same?: true; gone?: true }
   /** Escape while editing text */
   'doop:edit-esc': NoFields
   /** Escape the document did not take */
@@ -253,15 +255,34 @@ interface WheelRelay {
   shiftKey: boolean
 }
 
+/** a text opened for typing that had no `data-doop-id`: the one it has from now on, and the selector of where it stands
+ *  in the document as it is saved, counted from the body. It is one of the runtime's edits, the one numbered `edit` */
+export interface NamedText {
+  id: string
+  selector: string
+  edit: number
+}
+
+/** the open text as it is saved, its own tag included, and as the editor knew it until then */
+export interface TextMarkup {
+  id: string
+  html: string
+  was: string
+}
+
 /** what travels over the private port */
 export type RuntimePortMessage =
   | KeyRelay
   | WheelRelay
   | { event: 'edit-click' }
-  /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run */
-  | { event: 'edited'; html: string; discrete?: boolean; edit?: number }
+  /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run. `text` is there
+   *  when nothing but the open text changed: that is then saved by itself */
+  | { event: 'edited'; html: string; discrete?: boolean; edit?: number; text?: TextMarkup }
+  | ({ event: 'text-named' } & NamedText)
   /** a mouse's Back or Forward button let go over a playing screen: the player's step, not the browser's */
   | { event: 'prototype-fullscreen' }
   | { event: 'side-button'; direction: SideButtonStep }
+  /** `doop:html` answered during an edit: between the saves made before that document was shown and those after it */
+  | { event: 'shown'; reqId: ReqId | undefined; outdated?: true }
   /** `doop:settle` answered, after the saves it waited for */
   | { event: 'settled'; reqId: ReqId | undefined }

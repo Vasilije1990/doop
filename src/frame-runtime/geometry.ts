@@ -18,20 +18,20 @@ export interface ElementGeometry {
   canAlign: boolean
 }
 
-/** the element's positional selector: the editor's own selection language */
-export function cssPath(el: Element | null): string {
+/** the element's positional selector: the editor's own selection language. Without `byId` it counts down from the body
+ *  whatever HTML ids it passes, which a design can use twice */
+export function cssPath(el: Element | null, byId = true): string {
   const parts: string[] = []
-  while (el && el.nodeType === 1 && el !== document.documentElement) {
-    if (el.id) {
+  while (el && el.nodeType === 1 && el !== el.ownerDocument.documentElement) {
+    if (byId && el.id) {
       parts.unshift('#' + CSS.escape(el.id))
       break
     }
-    const tag = el.tagName.toLowerCase()
     let nth = 1
     for (let s = el.previousElementSibling; s; s = s.previousElementSibling) {
       if (s.tagName === el.tagName) nth++
     }
-    parts.unshift(tag + ':nth-of-type(' + nth + ')')
+    parts.unshift(CSS.escape(el.localName) + ':nth-of-type(' + nth + ')')
     el = el.parentElement
   }
   return parts.join(' > ')

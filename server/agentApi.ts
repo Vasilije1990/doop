@@ -10,6 +10,7 @@ import { captureThrottled } from './analytics.ts'
 import { getUserName, isBanned } from './auth.ts'
 import { createDocument, saveDocument, type DocumentSaved } from './agentDocuments.ts'
 import { FrameVersionConflict } from './canvasWrites.ts'
+import { refuseWhileTyping } from './frameRewrite.ts'
 import { RetryLaterError } from './retryLater.ts'
 import { readFrame } from './frameRead.ts'
 import { describeFeedback, mcpAgentKey } from './mcp.ts'
@@ -238,6 +239,7 @@ export function mountAgentApi(app: express.Express): void {
         const body = bodyOf(req)
         if (body === undefined) return fail(res, 400, 'invalid', NOT_HTML)
         const { actor } = agentOf(res)
+        refuseWhileTyping(current)
         const saved = await saveDocument(current, { html: body, actor, surface: 'mcp', ifUpdatedAt })
         if (!saved.ok) {
           if ('inline' in saved) return fail(res, 422, 'refused', saved.inline)

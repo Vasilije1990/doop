@@ -1,0 +1,426 @@
+import type { HTTPRequest, Page } from 'puppeteer-core'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { findBrowserPath } from '../server/screenshot'
+import type { Frame } from '../shared/types'
+import { editingFrame, pagePerTest, serveBuilt, type BuiltServer } from './browser'
+import { Client, freePort, startServer, type Server } from './harness'
+
+/* A person and an agent at work in one frame, over a real server: what the person types is saved as a change to that
+   text alone, so neither overwrites the other, and undo takes back only what the person did. */
+describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { timeout: 60_000 }, () => {
+  const pages = pagePerTest()
+  let web: BuiltServer
+  let server: Server
+  let owner: Client
+  let agentKey: string
+
+  const TEXT = 'font:32px/1.4 Arial;margin:40px'
+  const HTML = `<!doctype html><html><body style="margin:0"><p style="${TEXT}">Headline</p><p style="${TEXT}">Price 10</p></body></html>`
+
+  /** The requests held back on their way to the server, by a part of their address, until what they wait for is done. */
+  const line = new Map<string, Promise<void>>()
+  const SAVES = '/elements/'
+  const READS = '/frame-views'
+
+  beforeAll(async () => {
+    const port = await freePort()
+    const slowly = async (url = '') => {
+      for (const [part, done] of line) if (url.includes(part)) await done
+    }
+    web = await serveBuilt({
+      '/api': { target: `http://localhost:${port}`, bypass: (request) => slowly(request.url) },
+      '/ws': { target: `ws://localhost:${port}`, ws: true },
+    })
+    server = await startServer({ PORT: String(port), BETTER_AUTH_URL: web.origin, ANTHROPIC_API_KEY: '' })
+    owner = await new Client(server).signUp('overlap@example.test', 'Person')
+    await owner.put('/api/me/onboarding', { role: null, intent: null })
+    agentKey = (await (await owner.post('/api/agent-keys', { name: 'Designer' })).json()).secret
+  }, 120_000)
+  afterAll(async () => {
+    await server?.stop()
+    await web?.close()
+  })
+
+  let canvasId: string
+  let frameId: string
+  let page: Page
+
+  async function openCanvas(html = HTML) {
+    canvasId = (await (await owner.post('/api/canvases', { name: 'Overlap' })).json()).id
+    const input = { name: 'Card', x: 0, y: 0, width: 600, height: 400, html }
+    frameId = ((await (await owner.post(`/api/canvases/${canvasId}/frames`, input)).json()) as Frame).id
+    page = await pages.open()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 1400, height: 900 })
+    const cookies = Array.from(owner.cookies, ([name, value]) => ({ name, value, domain: 'localhost' }))
+    await page.browserContext().setCookie(...cookies)
+    await page.goto(`${web.origin}/c/${canvasId}`)
+    await shown('Price 10')
+  }
+  beforeEach(() => line.clear())
+  /** keeps the requests from the server until the function it returns is called */
+  function hold(part: string) {
+    let arrive = () => {}
+    line.set(part, new Promise((resolve) => (arrive = resolve)))
+    return arrive
+  }
+
+  const card = async () => (await page.waitForSelector('iframe[title="Card"]'))!.contentFrame()
+  const shown = async (text: string) =>
+    (await card()).waitForFunction((text) => document.body?.textContent?.includes(text), {}, text)
+
+  /** the frame's HTML as the server has it */
+  async function heldHtml(): Promise<string> {
+    const canvas = (await (await owner.get(`/api/canvases/${canvasId}`)).json()) as { frames: Frame[] }
+    return canvas.frames[0]!.html
+  }
+  /** and without the ids and marks of the editor, and the line break after the doctype, which a browser writes */
+  const savedHtml = async () =>
+    (await heldHtml()).replace(/ data-doop-(?:id|text)="[^"]*"/g, '').replace(/^(<!doctype html>)\n/, '$1')
+  /** its two texts */
+  const saved = async () => Array.from((await savedHtml()).matchAll(/<p[^>]*>(.*?)<\/p>/g), ([, text]) => text!)
+
+  async function agent(name: string, args: Record<string, unknown>) {
+    const response = await fetch(`${server.base}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${agentKey}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: { frame_id: frameId, agent_name: 'Designer', ...args } },
+      }),
+    })
+    return response.text()
+  }
+
+  /** a point of the frame on the screen */
+  const at = (x: number, y: number) =>
+    page.$eval(
+      'iframe[title="Card"]',
+      (el, x, y) => {
+        const surface = el.closest<HTMLElement>('[data-frame-surface]')!
+        const box = surface.getBoundingClientRect()
+        const zoom = box.width / surface.offsetWidth
+        return { x: box.left + x * zoom, y: box.top + y * zoom }
+      },
+      x,
+      y,
+    )
+
+  type FrameDocument = Awaited<ReturnType<typeof editingFrame>>
+
+  /** opens the text at a point of the frame with a double-click, a word of it selected */
+  async function openText(x: number, y: number) {
+    const point = await at(x, y)
+    await page.mouse.click(point.x, point.y, { count: 2 })
+    const doc = await editingFrame(page, 'Card')
+    await doc.waitForFunction(() => getSelection()?.toString().length)
+    return doc
+  }
+  const openHeadline = () => openText(70, 62)
+  /** what the text says that is open for typing */
+  const openedText = (doc: FrameDocument) =>
+    doc.evaluate(() => document.querySelector('[contenteditable]')?.textContent ?? undefined)
+
+  /** Until the editor has heard of it, the keys pressed next are the frame's. */
+  async function endEdit() {
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(
+      () => document.activeElement?.tagName !== 'IFRAME' && !document.querySelector('[data-editing-outline]'),
+    )
+  }
+
+  async function chord(key: 'z' | 'b' | 'i') {
+    await page.keyboard.down('Control')
+    await page.keyboard.press(key)
+    await page.keyboard.up('Control')
+  }
+  const undo = () => chord('z')
+
+  it('goes on typing after a pause in which the text was saved', async () => {
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    /* what the save sets off in the browser has happened too */
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    await page.keyboard.type(' sale')
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+  })
+
+  it('saves what is changed while the browser still reads back the change before', async () => {
+    await openCanvas()
+    const headline = await at(70, 62)
+    await page.mouse.click(headline.x, headline.y)
+    await page.waitForSelector('[data-element-outline]')
+
+    const reads: HTTPRequest[] = []
+    await page.setRequestInterception(true)
+    page.on('request', (request) =>
+      request.url().includes('/frame-views') ? reads.push(request) : void request.continue(),
+    )
+    await chord('b')
+    await expect.poll(saved).toEqual(['<b>Headline</b>', 'Price 10'])
+    await expect.poll(() => reads.length).toBeGreaterThan(0)
+    await chord('i')
+    /* on the paragraph or on its bold run, whichever the click has picked by now */
+    await expect
+      .poll(async () => (await saved())[0])
+      .toMatch(/^<b[^>]*><i[^>]*>Headline<\/i><\/b>$|^<i[^>]*><b[^>]*>Headline<\/b><\/i>$/)
+    await page.setRequestInterception(false)
+  })
+
+  it('keeps what an agent changes elsewhere in the frame while a person types', async () => {
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.type('Summer')
+    expect(await agent('edit_frame_html', { old_str: 'Price 10', new_str: 'Price 20' })).not.toContain('"isError":true')
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    await page.keyboard.type(' sale')
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 20'])
+    await endEdit()
+    await shown('Price 20')
+    await shown('Summer sale')
+  })
+
+  it('undoes the typed text alone after an agent changed another part', async () => {
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.type('Summer sale')
+    await endEdit()
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+    expect(await agent('edit_frame_html', { old_str: 'Price 10', new_str: 'Price 20' })).not.toContain('"isError":true')
+    await shown('Price 20')
+    await undo()
+    await expect.poll(saved).toEqual(['Headline', 'Price 20'])
+    await shown('Headline')
+  })
+
+  it('leaves a text as it is when it has been changed since, and says why it cannot be undone', async () => {
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.type('Summer sale')
+    await endEdit()
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+    await agent('edit_frame_html', { old_str: 'Summer sale', new_str: 'Winter sale' })
+    await shown('Winter sale')
+    await undo()
+    await page.waitForFunction(() => document.body.textContent.includes('This text has changed since'))
+    expect(await saved()).toEqual(['Winter sale', 'Price 10'])
+  })
+
+  it('takes back one text after the other when two were typed in the same edit', async () => {
+    await openCanvas()
+    const doc = await openHeadline()
+    await page.keyboard.type('Summer sale')
+    const price = await at(70, 145)
+    await page.mouse.click(price.x, price.y)
+    await doc.waitForFunction(() => document.querySelector('[contenteditable]')?.textContent === 'Price 10')
+    await page.keyboard.press('End')
+    await page.keyboard.type('0')
+    await endEdit()
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 100'])
+    /* the next step is not taken before this one has been answered, which takes back what `was` typed */
+    const undone = page.waitForResponse((response) => /"was":".*Price 100</.test(response.request().postData() ?? ''))
+    await undo()
+    await undone
+    expect(await saved()).toEqual(['Summer sale', 'Price 10'])
+    await undo()
+    await expect.poll(saved).toEqual(['Headline', 'Price 10'])
+  })
+
+  it('has an agent wait with a redesign until the person has finished typing', async () => {
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    const redesign = async () => {
+      const [, version] = /\\"version\\": ?\\"(\d+)\\"/.exec(await agent('get_frame', {})) ?? []
+      expect(version).toBeDefined()
+      return agent('set_frame_html', { version, html: HTML.replace('Headline', 'Redesigned') })
+    }
+    expect(await redesign()).toContain('Person is typing in this frame')
+    await page.keyboard.type(' sale')
+    await endEdit()
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+    await expect.poll(redesign).not.toContain('"isError":true')
+    expect(await saved()).toEqual(['Redesigned', 'Price 10'])
+    await shown('Redesigned')
+  })
+
+  it('shows what an agent changes around the open text, which stays open with its caret', async () => {
+    await openCanvas(HTML.replace(/(<p.*<\/p>)/, '<main>$1</main>'))
+    const doc = await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    await page.keyboard.press('Home')
+    await page.keyboard.press('ArrowRight')
+
+    await agent('edit_frame_html', { old_str: '<main>', new_str: `<main><p style="${TEXT}">Above</p>` })
+    await shown('Above')
+    expect(await openedText(doc)).toBe('Summer')
+    await page.keyboard.type('1')
+    await expect.poll(saved).toEqual(['Above', 'S1ummer', 'Price 10'])
+
+    const [above, main] = /<p[^>]*>Above<\/p>(.*)<\/main>/.exec(await heldHtml())!
+    await agent('edit_frame_html', { old_str: `<main>${above}`, new_str: `<section>${main}</section>` })
+    await doc.waitForFunction(() => document.querySelector('section') && !document.querySelector('main'))
+    expect(await openedText(doc)).toBe('S1ummer')
+    await page.keyboard.type('2')
+    await expect.poll(saved).toEqual(['S12ummer', 'Price 10'])
+  })
+
+  it('goes on from what an agent has made of a text, the open one and another', async () => {
+    await openCanvas()
+    const doc = await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    await agent('edit_frame_html', { old_str: 'Summer', new_str: 'Winter' })
+    await agent('edit_frame_html', { old_str: 'Price 10', new_str: 'Price 20' })
+    await shown('Winter')
+    await shown('Price 20')
+    await page.keyboard.type(' sale')
+    await expect.poll(saved).toEqual(['Winter sale', 'Price 20'])
+    const price = await at(70, 145)
+    await page.mouse.click(price.x, price.y)
+    await expect.poll(() => openedText(doc)).toBe('Price 20')
+    await page.keyboard.press('End')
+    await page.keyboard.type('0')
+    await expect.poll(saved).toEqual(['Winter sale', 'Price 200'])
+  })
+
+  it('keeps what a person types in a text while an agent changes it, and says so', async () => {
+    await openCanvas()
+    await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    const arrive = hold(SAVES)
+    await page.keyboard.type(' sale')
+    await agent('edit_frame_html', { old_str: 'Summer', new_str: 'Winter' })
+    arrive()
+    await page.waitForFunction(() => document.body.textContent.includes('Your version was kept'))
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+  })
+
+  it('closes a text that an agent has removed, and deletes nothing else on Backspace', async () => {
+    await openCanvas()
+    const doc = await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    const [, headline] = /(<p[^>]*>Summer<\/p>)/.exec(await heldHtml())!
+    await agent('edit_frame_html', { old_str: headline, new_str: '' })
+    await doc.waitForFunction(() => document.querySelectorAll('p').length === 1)
+    expect(await openedText(doc)).toBeUndefined()
+    /* nothing is selected, in the edit or after it: there is nothing to delete */
+    for (const key of ['Backspace', 'Delete'] as const) await page.keyboard.press(key)
+    await endEdit()
+    for (const key of ['Backspace', 'Delete'] as const) await page.keyboard.press(key)
+    await openHeadline()
+    await page.keyboard.press('End')
+    await page.keyboard.type('0')
+    await expect.poll(saved).toEqual(['Price 100'])
+  })
+
+  it('styles a layer during a text edit in the stylesheet an agent has changed meanwhile', async () => {
+    const css = (color: string) => `<style>p { color: ${color} }</style>`
+    const price = `<p id="price" style="${TEXT}">`
+    await openCanvas(HTML.replace('<body', `<head>${css('red')}</head><body`).replace(/<p[^>]*>(?=Price)/, price))
+    const doc = await openHeadline()
+    await page.keyboard.type('Summer')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+    await agent('edit_frame_html', { old_str: css('red'), new_str: css('green') })
+    await doc.waitForFunction(() => getComputedStyle(document.querySelector('p')!).color === 'rgb(0, 128, 0)')
+    await page.waitForSelector(`[data-row-key="${frameId}|#price"]`)
+    await page.click(`[data-row-key="${frameId}|#price"]`)
+    await page.waitForSelector('input[aria-label="Font size"]')
+    await page.click('input[aria-label="Font size"]', { count: 3 })
+    await page.keyboard.type('40')
+    await page.keyboard.press('Enter')
+    await expect.poll(savedHtml).toMatch(/<p id="price" style="[^"]*40px/)
+    expect(await savedHtml()).toContain(css('green'))
+    expect(await saved()).toEqual(['Summer', 'Price 10'])
+  })
+
+  it('saves what was typed when the tab is closed before the server has answered', async () => {
+    await openCanvas()
+    const arrive = hold(SAVES)
+    await openHeadline()
+    await page.keyboard.type('Summer sale')
+    await endEdit()
+    await page.close()
+    arrive()
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+  })
+
+  const PRICE = `<p style="${TEXT}">Price 10</p>`
+  const inBody = (body: string) => `<!doctype html><html><head></head><body style="margin:0">${body}</body></html>`
+
+  it('types in a text under a tag with a colon or a dot in its name', async () => {
+    const named = (first: string, second: string) =>
+      inBody(
+        `<o:p style="display:block;${TEXT}">${first}</o:p>` +
+          `<x-a.b style="display:block"><p style="${TEXT}">${second}</p></x-a.b>${PRICE}`,
+      )
+    await openCanvas(named('One', 'Two'))
+    await openHeadline()
+    await page.keyboard.type('First')
+    await endEdit()
+    await openText(70, 145)
+    await page.keyboard.type('Second')
+    await endEdit()
+    await expect.poll(savedHtml).toBe(named('First', 'Second'))
+  })
+
+  it('opens the text double-clicked while the frame is read again after a save', async () => {
+    await openCanvas()
+    const doc = await openHeadline()
+    const arrive = hold(READS)
+    const reading = page.waitForRequest((request) => request.url().includes(READS))
+    await page.keyboard.type('Summer')
+    await endEdit()
+    await reading
+    const price = await at(70, 145)
+    await page.mouse.click(price.x, price.y, { count: 2 })
+    arrive()
+    await expect.poll(() => openedText(doc)).toBe('Price 10')
+    await expect.poll(saved).toEqual(['Summer', 'Price 10'])
+  })
+
+  it('types in the text that was clicked when several carry the same HTML id', async () => {
+    const twice = (first: string, second: string) =>
+      inBody(`<p id="text" style="${TEXT}">${first}</p><p id="text" style="${TEXT}">${second}</p>${PRICE}`)
+    await openCanvas(twice('One', 'Two'))
+    await openText(70, 145)
+    await page.keyboard.type('Second')
+    await endEdit()
+    await expect.poll(savedHtml).toBe(twice('One', 'Second'))
+  })
+
+  it('keeps the blank line a preformatted text begins with through an undo', async () => {
+    const html = inBody(`<pre style="${TEXT}">\n\nnpm start</pre>${PRICE}`)
+    await openCanvas(html)
+    await openText(70, 105)
+    await page.keyboard.press('End')
+    await page.keyboard.type(' now')
+    await endEdit()
+    await expect.poll(savedHtml).toContain('npm start now')
+    await undo()
+    await expect.poll(savedHtml).toBe(html)
+  })
+
+  it('saves a list made of a button in a paragraph, which no markup of the button alone can say', async () => {
+    const button = inBody(`<p style="${TEXT}">Go: <a style="display:inline-block">Buy now</a></p>${PRICE}`)
+    await openCanvas(button)
+    await openText(140, 62)
+    await page.click('button[aria-label="Bulleted list"]')
+    await expect.poll(savedHtml).toMatch(/<ul[^>]*><li>Buy now<\/li><\/ul>/)
+    await endEdit()
+    await undo()
+    await expect.poll(savedHtml).toBe(button)
+  })
+})
