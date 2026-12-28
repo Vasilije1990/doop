@@ -2,7 +2,7 @@ import { reportError } from '../ops/errorReports.ts'
 import { env } from '../env.ts'
 import express from 'express'
 import { provided, refuse, routesOn, signedIn } from '../http/apiRoute.ts'
-import { and, eq, inArray, isNotNull, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from '../db/index.ts'
 import * as t from '../db/schema.ts'
@@ -13,6 +13,16 @@ import { revokeActorAccess } from '../canvas/actor/actorFrames.ts'
 import * as billing from './billing.ts'
 import * as workspaceBilling from './workspaceBilling.ts'
 import { mayGrow, readBilling, readBillings, workspaceActive, type WorkspaceBilling } from './workspaceBilling.ts'
+import {
+  acceptInvite,
+  addMember,
+  listMembers,
+  memberRole,
+  removeMember,
+  roleAtLeast,
+  setRole,
+  workspaceRolesOf,
+} from './workspaceMembers.ts'
 import { mailerConfigured, sendMail } from '../ops/mailer.ts'
 import { dropWorkspaceFonts } from '../assets/fontLibrary.ts'
 import { dropWorkspaceAgents } from './customAgents.ts'
@@ -33,17 +43,15 @@ import type {
   LinkSharingPolicy,
   WorkspaceDetail,
   WorkspaceInvite,
-  WorkspaceMember,
   WorkspaceRole,
   WorkspaceSummary,
 } from '../../shared/types.ts'
 
 /**
- * Shared workspaces: the org-level home for canvases. A member opens every
- * canvas on its top level and what its folders let them (server/workspaces/folders.ts;
- * the gate is server/workspaces/access.ts), so the membership index lives in memory next
- * to the canvases (canAccessCanvas runs on every request and every MCP call)
- * and is written through to the database the way the store does it.
+ * Shared workspaces: the org-level home for canvases. A member (server/workspaces/workspaceMembers.ts)
+ * opens every canvas on its top level and what its folders let them (server/workspaces/folders.ts;
+ * the gate is server/workspaces/access.ts). A workspace's name and settings are held in memory
+ * and stored before they change there.
  *
  * Paid: with Stripe configured (server/workspaces/billing.ts) a workspace must be on a
  * live plan (server/workspaces/workspaceBilling.ts, read from Postgres and not kept
@@ -71,21 +79,13 @@ export interface WorkspaceRecord {
   updatedAt: number
 }
 
-interface Membership {
-  role: WorkspaceRole
-  addedAt: number
-}
-
 const records = new Map<string, WorkspaceRecord>()
-/** workspaceId -> userId -> membership */
-const members = new Map<string, Map<string, Membership>>()
 
 const ORIGIN = env.BETTER_AUTH_URL
 
 export async function hydrateWorkspaces(): Promise<void> {
-  const [rows, memberRows] = await Promise.all([db.select().from(t.workspaces), db.select().from(t.workspaceMembers)])
+  const rows = await db.select().from(t.workspaces)
   records.clear()
-  members.clear()
   for (const r of rows) {
     records.set(r.id, {
       id: r.id,
@@ -100,10 +100,6 @@ export async function hydrateWorkspaces(): Promise<void> {
       updatedAt: r.updatedAt,
     })
   }
-  for (const m of memberRows) {
-    if (!records.has(m.workspaceId) || !isWorkspaceRole(m.role)) continue
-    membersOf(m.workspaceId).set(m.userId, { role: m.role, addedAt: m.addedAt })
-  }
 }
 
 /** A stored list read back; one that no longer parses (hand-edited) is the defaults. */
@@ -113,67 +109,39 @@ function storedStatuses(raw: unknown): FrameStatus[] | null {
   return typeof parsed === 'string' ? null : parsed
 }
 
-function membersOf(workspaceId: string): Map<string, Membership> {
-  let map = members.get(workspaceId)
-  if (!map) members.set(workspaceId, (map = new Map()))
-  return map
-}
-
 /* ---- reads ---- */
 
 export function getWorkspace(id: string): WorkspaceRecord | undefined {
   return records.get(id)
 }
 
-export function isWorkspaceMember(workspaceId: string, userId: string | undefined): boolean {
-  return !!userId && !!members.get(workspaceId)?.has(userId)
-}
-
-function roleOf(workspaceId: string, userId: string | undefined): WorkspaceRole | undefined {
-  return userId ? members.get(workspaceId)?.get(userId)?.role : undefined
-}
-
-const RANK: Record<WorkspaceRole, number> = { member: 0, admin: 1, owner: 2 }
-
-export function hasRole(workspaceId: string, userId: string | undefined, atLeast: WorkspaceRole): boolean {
-  const role = roleOf(workspaceId, userId)
-  return !!role && RANK[role] >= RANK[atLeast]
-}
-
-/** Every member of a workspace — the people a workspace canvas is shared with. */
-export function workspaceMemberIds(workspaceId: string): string[] {
-  return [...(members.get(workspaceId)?.keys() ?? [])]
-}
-
-export function workspaceIdsFor(userId: string): string[] {
-  const ids: string[] = []
-  for (const [id, map] of members) if (map.has(userId)) ids.push(id)
-  return ids
-}
-
 /** Where a canvas this person makes without naming a workspace goes: their
  *  personal space (null), unless a workspace they are in keeps every canvas
  *  ('off'). Two such workspaces leave it to them to say which. */
-export function personalCanvasHome(userId: string): { workspaceId: string } | null | 'ambiguous' {
-  const homes = workspaceIdsFor(userId).filter((id) => records.get(id)?.personalCanvases === 'off')
-  if (homes.length > 1) return 'ambiguous'
-  return homes[0] ? { workspaceId: homes[0] } : null
+export async function personalCanvasHome(userId: string): Promise<{ workspaceId: string } | null | 'ambiguous'> {
+  const homes = await db
+    .select({ workspaceId: t.workspaces.id })
+    .from(t.workspaceMembers)
+    .innerJoin(t.workspaces, eq(t.workspaces.id, t.workspaceMembers.workspaceId))
+    .where(and(eq(t.workspaceMembers.userId, userId), eq(t.workspaces.personalCanvases, 'off')))
+    .limit(2)
+  return homes.length > 1 ? 'ambiguous' : (homes[0] ?? null)
 }
 
-/** The summary, with its plan and its canvas count read from Postgres. */
-async function summaryFor(ws: WorkspaceRecord, viewerId: string): Promise<WorkspaceSummary> {
-  return (await summariesFor([ws], viewerId))[0]!
+/** A workspace as this role in it sees it, with its plan, its people and its canvases counted in Postgres. */
+async function summaryFor(ws: WorkspaceRecord, role: WorkspaceRole): Promise<WorkspaceSummary> {
+  return (await summariesFor([{ ws, role }]))[0]!
 }
 
-async function summariesFor(list: WorkspaceRecord[], viewerId: string): Promise<WorkspaceSummary[]> {
-  const ids = list.map((ws) => ws.id)
+async function summariesFor(list: { ws: WorkspaceRecord; role: WorkspaceRole }[]): Promise<WorkspaceSummary[]> {
+  const ids = list.map(({ ws }) => ws.id)
   const [counts, billings] = await Promise.all([countWorkspaceCanvases(ids), readBillings(ids)])
-  return list.map((ws) => summaryWith(ws, viewerId, counts.get(ws.id) ?? 0, billings.get(ws.id)))
+  return list.map(({ ws, role }) => summaryWith(ws, role, counts.get(ws.id) ?? 0, billings.get(ws.id)))
 }
 
 function summaryWith(
   ws: WorkspaceRecord,
-  viewerId: string,
+  role: WorkspaceRole,
   canvasCount: number,
   /* deleted between the two reads: as one that never paid */
   paying: Partial<WorkspaceBilling> = {},
@@ -183,14 +151,14 @@ function summaryWith(
     id: ws.id,
     name: ws.name,
     ownerId: ws.ownerId,
-    role: roleOf(ws.id, viewerId) ?? 'member',
+    role,
     status,
     active: mayGrow({ status }),
     plan: paying.plan ?? null,
     interval: paying.interval ?? null,
     seats: paying.seats ?? 0,
     seatsBought: paying.seatsBought ?? 1,
-    memberCount: members.get(ws.id)?.size ?? 0,
+    memberCount: paying.memberCount ?? 0,
     canvasCount,
     ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
     cancelAtPeriodEnd: paying.cancelAtPeriodEnd ?? false,
@@ -208,10 +176,11 @@ function summaryWith(
 /** May this person publish to (or withdraw from) the workspace's component
  *  library, as far as the workspace's setting goes? Editing the library canvas
  *  is the caller's check. A workspace that is gone restricts nothing. */
-export function mayPublishLibrary(workspaceId: string, userId: string | undefined): boolean {
+export async function mayPublishLibrary(workspaceId: string, userId: string | undefined): Promise<boolean> {
   const ws = records.get(workspaceId)
   if (!ws || ws.libraryPublish === 'everyone') return true
-  return hasRole(workspaceId, userId, 'admin')
+  const role = await memberRole(workspaceId, userId)
+  return !!role && roleAtLeast(role, 'admin')
 }
 
 /** May canvases in this workspace be shared beyond the team (a share link for
@@ -230,18 +199,23 @@ export function frameStatusesOf(workspaceId: string | undefined | null): FrameSt
 }
 
 /** Every workspace on the instance, for the admin's default-workspace pick. */
-export function listAll(): { id: string; name: string; memberCount: number }[] {
-  return [...records.values()]
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .map((ws) => ({ id: ws.id, name: ws.name, memberCount: members.get(ws.id)?.size ?? 0 }))
+export async function listAll(): Promise<{ id: string; name: string; memberCount: number }[]> {
+  return db
+    .select({
+      id: t.workspaces.id,
+      name: t.workspaces.name,
+      memberCount: db.$count(t.workspaceMembers, eq(t.workspaceMembers.workspaceId, t.workspaces.id)),
+    })
+    .from(t.workspaces)
+    .orderBy(asc(t.workspaces.createdAt))
 }
 
 async function listFor(userId: string): Promise<WorkspaceSummary[]> {
-  const list = workspaceIdsFor(userId)
-    .map((id) => records.get(id))
-    .filter((ws): ws is WorkspaceRecord => !!ws)
-    .sort((a, b) => a.createdAt - b.createdAt)
-  return summariesFor(list, userId)
+  const list = [...(await workspaceRolesOf(userId))].flatMap(([id, role]) => {
+    const ws = records.get(id)
+    return ws ? [{ ws, role }] : []
+  })
+  return summariesFor(list.sort((a, b) => a.ws.createdAt - b.ws.createdAt))
 }
 
 /* ---- writes ---- */
@@ -272,7 +246,6 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
     }),
   )
   records.set(ws.id, ws)
-  membersOf(ws.id).set(ownerId, { role: 'owner', addedAt: now })
   return ws
 }
 
@@ -402,25 +375,26 @@ async function deleteWorkspace(id: string): Promise<void> {
   if (!ws) return
   await workspaceBilling.endSubscriptions(id)
   /* stored before memory changes: its canvases go back to their owners' personal spaces */
-  const moved = await accessWrite(
+  const { moved, former } = await accessWrite(
     db.transaction(async (tx) => {
       /* the workspace's row first, then its canvases': the order every access write takes them
          in (server/db/persist.ts `writeCanvasAccess`), so the two never wait on each other */
       await tx.select({ id: t.workspaces.id }).from(t.workspaces).where(eq(t.workspaces.id, id)).for('update')
-      const rows = await tx
+      const canvases = await tx
         .update(t.canvases)
         .set({ workspaceId: null, folderId: null, pendingActorRevoke: pendingActorRevoke() })
         .where(eq(t.canvases.workspaceId, id))
         .returning({ id: t.canvases.id, token: t.canvases.pendingActorRevoke })
-      await tx.delete(t.workspaceMembers).where(eq(t.workspaceMembers.workspaceId, id))
+      const people = await tx
+        .delete(t.workspaceMembers)
+        .where(eq(t.workspaceMembers.workspaceId, id))
+        .returning({ userId: t.workspaceMembers.userId })
       await tx.delete(t.workspaceInvites).where(eq(t.workspaceInvites.workspaceId, id))
       await tx.delete(t.workspaces).where(eq(t.workspaces.id, id))
-      return rows
+      return { moved: canvases, former: people.map((person) => person.userId) }
     }),
   )
   records.delete(id)
-  const former = [...(members.get(id)?.keys() ?? [])]
-  members.delete(id)
   /* The workspace query now finds nothing. A socket can outlive both eviction and restart. */
   revokeActorAccess(...moved.filter((row) => row.token))
   store.detachWorkspace(moved.map((row) => row.id))
@@ -438,30 +412,6 @@ async function deleteWorkspace(id: string): Promise<void> {
 
 /* ---- members ---- */
 
-/** Stored before it answers, like every access write (`accessWrite`). */
-export async function addMember(
-  workspaceId: string,
-  userId: string,
-  role: WorkspaceRole,
-  addedBy: string,
-): Promise<boolean> {
-  const ws = records.get(workspaceId)
-  if (!ws) return false
-  if (membersOf(workspaceId).has(userId)) return false
-  const addedAt = Date.now()
-  await accessWrite(
-    db.insert(t.workspaceMembers).values({ workspaceId, userId, role, addedBy, addedAt }).onConflictDoNothing(),
-  )
-  const map = membersOf(workspaceId)
-  if (map.has(userId)) return false
-  map.set(userId, { role, addedAt })
-  workspaceBilling.reconcileSeats(workspaceId)
-  /* someone already in one of its rooms (by a link, an invite) is decided again with the new role,
-     and the members' dashboards (the new one's included) refetch */
-  folders.accessChanged(workspaceId)
-  return true
-}
-
 /** A new account joins the instance's default workspace (Admin → Sign-in)
  *  as a member. Nothing to do without one, with one that cannot grow
  *  (billing), or for someone already in it. Called from sign-up and verification, which go on when
@@ -478,37 +428,6 @@ export async function joinDefaultWorkspace(userId: string, workspaceId: string |
     console.error(`[workspaces] ${userId} could not join the default workspace ${ws.name}`, error)
     return false
   })
-}
-
-/** Stored before it answers: access reads the role from the database. */
-async function setRole(workspaceId: string, userId: string, role: WorkspaceRole): Promise<boolean> {
-  const entry = members.get(workspaceId)?.get(userId)
-  if (!entry) return false
-  await accessWrite(
-    db
-      .update(t.workspaceMembers)
-      .set({ role })
-      .where(and(eq(t.workspaceMembers.workspaceId, workspaceId), eq(t.workspaceMembers.userId, userId))),
-  )
-  entry.role = role
-  /* an admin sees every folder; a member only theirs */
-  folders.accessChanged(workspaceId)
-  return true
-}
-
-/** Unlike an add or a role change, a revocation is durable before it
- *  answers: one that only reached memory would quietly come back at the
- *  next restart, with the member's access to every workspace canvas. */
-export async function removeMember(workspaceId: string, userId: string): Promise<boolean> {
-  const map = members.get(workspaceId)
-  if (!records.has(workspaceId) || !map?.has(userId)) return false
-  await folders.dropMember(workspaceId, userId)
-  map.delete(userId)
-  /* Recheck open rooms and close the workspace's actor sockets. */
-  folders.accessChanged(workspaceId)
-  workspaceBilling.reconcileSeats(workspaceId)
-  notifyUsers([userId], { type: 'canvases' })
-  return true
 }
 
 /* ---- invites for people without an account ---- */
@@ -549,33 +468,6 @@ function unknownEmailInvitesAllowed(): boolean {
   return mailerConfigured || !env.isProduction
 }
 
-/** Turn an invite into a membership: the member row and the invite's
- *  deletion land in one transaction, so a failed write leaves the invite
- *  to retry rather than a person with neither access nor an invite. */
-async function acceptInvite(
-  ws: WorkspaceRecord,
-  userId: string,
-  invite: { id: string; role: string; invitedBy: string },
-): Promise<void> {
-  const role: WorkspaceRole = isWorkspaceRole(invite.role) ? invite.role : 'member'
-  const addedAt = Date.now()
-  await accessWrite(
-    db.transaction(async (tx) => {
-      await tx
-        .insert(t.workspaceMembers)
-        .values({ workspaceId: ws.id, userId, role, addedBy: invite.invitedBy, addedAt })
-        .onConflictDoNothing()
-      await tx.delete(t.workspaceInvites).where(eq(t.workspaceInvites.id, invite.id))
-    }),
-  )
-  const map = membersOf(ws.id)
-  if (!map.has(userId)) {
-    map.set(userId, { role, addedAt })
-    workspaceBilling.reconcileSeats(ws.id)
-    folders.accessChanged(ws.id)
-  }
-}
-
 /** A new account with an invited email joins its workspaces on arrival.
  *  Called from the auth hooks — after email verification where a mailer
  *  exists, after signup in mailer-less development. An invite whose
@@ -592,7 +484,7 @@ export async function acceptInvites(userId: string, email: string): Promise<void
       continue
     }
     if (!(await workspaceActive(ws.id))) continue
-    await acceptInvite(ws, userId, invite)
+    await acceptInvite(userId, invite)
   }
 }
 
@@ -612,7 +504,7 @@ async function acceptPendingInvitesFor(ws: WorkspaceRecord): Promise<void> {
   for (const u of users) {
     if (mailerConfigured && !u.emailVerified) continue
     const invite = rows.find((r) => r.email === u.email)
-    if (invite) await acceptInvite(ws, u.id, invite)
+    if (invite) await acceptInvite(u.id, invite)
   }
 }
 
@@ -631,27 +523,11 @@ async function userRows(ids: string[]) {
   return new Map(rows.map((r) => [r.id, r]))
 }
 
-async function listMembers(workspaceId: string): Promise<WorkspaceMember[]> {
-  const map = members.get(workspaceId) ?? new Map<string, Membership>()
-  const users = await userRows([...map.keys()])
-  return [...map]
-    .map(([userId, m]) => ({
-      userId,
-      name: users.get(userId)?.name ?? 'Unknown',
-      email: users.get(userId)?.email ?? '',
-      image: avatarUrl(users.get(userId)?.image),
-      role: m.role,
-      addedAt: m.addedAt,
-    }))
-    .sort((a, b) => RANK[b.role] - RANK[a.role] || a.addedAt - b.addedAt)
-}
-
-async function detailFor(ws: WorkspaceRecord, viewerId: string): Promise<WorkspaceDetail> {
-  const admin = hasRole(ws.id, viewerId, 'admin')
+async function detailFor(ws: WorkspaceRecord, role: WorkspaceRole): Promise<WorkspaceDetail> {
   const [memberList, invites, summary, paying] = await Promise.all([
     listMembers(ws.id),
-    admin ? listInvites(ws.id) : [],
-    summaryFor(ws, viewerId),
+    roleAtLeast(role, 'admin') ? listInvites(ws.id) : [],
+    summaryFor(ws, role),
     readBilling(ws.id),
   ])
   return {
@@ -679,16 +555,17 @@ export const planRequired = (ws: WorkspaceRecord) =>
   })
 
 /** The gate of a route on the workspace in its path: for its members, or for those whose role in
- *  it is `atLeast` this. */
+ *  it is `atLeast` this. Hands the route their role too. */
 export const workspace = (atLeast: WorkspaceRole = 'member') => ({
-  admit: (req: express.Request<{ id: string }>) => {
+  admit: async (req: express.Request<{ id: string }>) => {
     const user = req.user!
     const ws = records.get(req.params.id)
     /* 404 for non-members: a workspace's existence is its members' business */
-    if (!ws || !isWorkspaceMember(ws.id, user.id)) return refuse(404, 'workspace not found')
-    if (!hasRole(ws.id, user.id, atLeast))
+    const role = ws && (await memberRole(ws.id, user.id))
+    if (!role) return refuse(404, 'workspace not found')
+    if (!roleAtLeast(role, atLeast))
       return refuse(403, `only workspace ${atLeast === 'owner' ? 'owners' : 'admins'} can do that`)
-    return { workspace: ws, user }
+    return { workspace: ws, user, role }
   },
 })
 
@@ -698,24 +575,24 @@ on('GET /api/workspaces', signedIn, async ({ user }) => ({
 }))
 
 on('POST /api/workspaces', signedIn, async ({ user, body }) =>
-  summaryFor(await createWorkspace(body.name, user.id), user.id),
+  summaryFor(await createWorkspace(body.name, user.id), 'owner'),
 )
 
-on('GET /api/workspaces/:id', workspace(), ({ workspace: ws, user }) => detailFor(ws, user.id))
+on('GET /api/workspaces/:id', workspace(), ({ workspace: ws, role }) => detailFor(ws, role))
 
-on('PATCH /api/workspaces/:id', workspace('admin'), async ({ workspace: ws, user, body }) => {
+on('PATCH /api/workspaces/:id', workspace('admin'), async ({ workspace: ws, role, body }) => {
   const { linkSharing, approvals, ...settings } = body
   await storeSettings(ws, settings)
   /* stored whenever asked for, even when the server's copy already says so: access reads the
      database, which may say otherwise */
   if (linkSharing) await setLinkSharing(ws.id, linkSharing)
   if (approvals) await setApprovals(ws.id, approvals)
-  return summaryFor(ws, user.id)
+  return summaryFor(ws, role)
 })
 
-on('PUT /api/workspaces/:id/frame-statuses', workspace('admin'), async ({ workspace: ws, user, body }) => {
+on('PUT /api/workspaces/:id/frame-statuses', workspace('admin'), async ({ workspace: ws, role, body }) => {
   await setFrameStatuses(ws, body.statuses)
-  return summaryFor(ws, user.id)
+  return summaryFor(ws, role)
 })
 
 on('DELETE /api/workspaces/:id', workspace('owner'), async ({ workspace: ws }) => {
@@ -762,9 +639,9 @@ on('PATCH /api/workspaces/:id/members/:userId', workspace('admin'), async ({ wor
   return (await setRole(ws.id, params.userId, body.role)) ? { ok: true } : refuse(404, 'not a member')
 })
 
-on('DELETE /api/workspaces/:id/members/:userId', workspace(), async ({ workspace: ws, user, params }) => {
+on('DELETE /api/workspaces/:id/members/:userId', workspace(), async ({ workspace: ws, user, role, params }) => {
   const self = params.userId === user.id
-  if (!self && !hasRole(ws.id, user.id, 'admin')) return refuse(403, 'only workspace admins can remove people')
+  if (!self && !roleAtLeast(role, 'admin')) return refuse(403, 'only workspace admins can remove people')
   if (params.userId === ws.ownerId)
     return refuse(400, self ? 'delete the workspace instead of leaving it' : 'the owner cannot be removed')
   return (await removeMember(ws.id, params.userId)) ? { ok: true } : refuse(404, 'not a member')
@@ -809,10 +686,10 @@ on('POST /api/workspaces/:id/billing/checkout', payer, async ({ workspace: ws, u
    Answered once Stripe and Postgres have the new number; when either refuses
    it, both keep the old one (`chooseSeats`), so the page shows the bill
    Stripe is charging. */
-on('PUT /api/workspaces/:id/billing/seats', payer, async ({ workspace: ws, user, body: { seats } }) => {
+on('PUT /api/workspaces/:id/billing/seats', payer, async ({ workspace: ws, role, body: { seats } }) => {
   if (!(await workspaceBilling.chooseSeats(ws.id, seats)))
     return refuse(502, 'Stripe did not take the seat change — nothing was changed, try again')
-  return summaryFor(ws, user.id)
+  return summaryFor(ws, role)
 })
 
 on('POST /api/workspaces/:id/billing/portal', payer, async ({ workspace: ws }) => {
@@ -828,8 +705,8 @@ on('POST /api/workspaces/:id/billing/portal', payer, async ({ workspace: ws }) =
 
 /* The browser is back from Checkout: pull the subscription now rather than
    wait for the webhook, so the workspace unlocks on the page they land on. */
-on('POST /api/workspaces/:id/billing/sync', workspace('admin'), async ({ workspace: ws, user, body }) => {
-  if (!billing.billingEnabled()) return summaryFor(ws, user.id)
+on('POST /api/workspaces/:id/billing/sync', workspace('admin'), async ({ workspace: ws, role, body }) => {
+  if (!billing.billingEnabled()) return summaryFor(ws, role)
   const current = await readBilling(ws.id)
   if (!current) return refuse(404, 'workspace not found')
   let applied: WorkspaceBilling | undefined
@@ -843,7 +720,7 @@ on('POST /api/workspaces/:id/billing/sync', workspace('admin'), async ({ workspa
     return refuse(502, 'could not read the subscription from Stripe')
   }
   if (applied && mayGrow(applied)) await acceptPendingInvitesFor(ws)
-  return summaryFor(ws, user.id)
+  return summaryFor(ws, role)
 })
 
 /** Stripe → Postgres. Mounted outside the session gate in index.ts with
