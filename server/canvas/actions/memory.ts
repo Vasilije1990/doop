@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { afterCommit, atomic, detached, keep } from '../../db/writes/journal.ts'
+import { afterCommit, atomic, detached, keep, stand } from '../../db/writes/journal.ts'
 import { mustSave } from '../../db/writes/notSaved.ts'
 import { MAX_DECISION_CHARS } from '../../../shared/designDecisions.ts'
 import { store } from '../store.ts'
@@ -111,7 +111,8 @@ export async function resolveProposal(
   accept: boolean,
   actor: Actor,
 ): Promise<MemoryProposal | undefined> {
-  keep()
+  /* the guide is stored after the answer: later, when Postgres refuses it now */
+  stand()
   const answer = { status: accept ? 'accepted' : 'dismissed', resolvedBy: actor.name, resolvedAt: Date.now() } as const
   const answering = persist.answerProposal(canvasId, proposalId, answer, (proposal) => {
     if (accept) addRule(canvasId, proposal, actor)

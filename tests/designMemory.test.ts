@@ -127,6 +127,19 @@ it('adds a rule that another one begins with, and leaves a suggestion open whose
   expect(await statuses()).toEqual({ '- Round': 'accepted', '- Green': 'pending' })
 })
 
+it('keeps an accepted rule that Postgres takes only later', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { id } = (await suggest('- Round', [await decide('Round')]))!
+  const refused = new Error('database unavailable')
+  const storing = vi.spyOn(db, 'execute').mockRejectedValueOnce(refused).mockRejectedValueOnce(refused)
+  expect(await answer(id, true)).toMatchObject({ status: 'accepted' })
+  expect(storing.mock.settledResults.slice(0, 2).map(({ type }) => type)).toEqual(['rejected', 'rejected'])
+  expect(guides()).toEqual(['# Buttons\n\n- Round'])
+  const stored = async () =>
+    (await persist.listGuidelineVersions(canvasId, 'buttons')).map((version) => version.markdown)
+  await expect.poll(stored, { timeout: 5000 }).toEqual(guides())
+})
+
 it('distills a decision into a summary and a suggestion, unless it is deleted while the model is at work', async () => {
   stubEnv('ANTHROPIC_API_KEY', 'test')
   vi.spyOn(console, 'log').mockImplementation(() => {})
