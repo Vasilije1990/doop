@@ -312,25 +312,27 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
 
 type Settings = Pick<WorkspaceRecord, 'name' | 'libraryPublish' | 'personalCanvases' | 'frameStatuses'>
 
+const settingsWrites = new WeakMap<WorkspaceRecord, Promise<void>>()
+
 /** Store settings that decide nothing about who may open what (those go through `accessWrite`), and use them from
- *  then on. Rejects with `NotSaved`, nothing changed, when Postgres does not take them. */
-async function storeSettings(ws: WorkspaceRecord, change: Partial<Settings>): Promise<void> {
-  const { libraryPublish, personalCanvases } = change
-  const updatedAt = Date.now()
-  keep()
-  await mustSave(
-    'workspaces.write',
-    db
-      .update(t.workspaces)
-      .set({
-        ...change,
-        libraryPublish: libraryPublish && (libraryPublish === 'admins' ? 'admins' : null),
-        personalCanvases: personalCanvases && (personalCanvases === 'off' ? 'off' : null),
-        updatedAt,
-      })
-      .where(eq(t.workspaces.id, ws.id)),
-  )
-  Object.assign(ws, change, { updatedAt })
+ *  then on. Rejects with `NotSaved`, nothing changed, when Postgres does not take them. One at a time per workspace:
+ *  two answered in the opposite order would leave the older value in memory. */
+function storeSettings(ws: WorkspaceRecord, change: Partial<Settings>): Promise<void> {
+  const write = async () => {
+    const updatedAt = Date.now()
+    keep()
+    await mustSave(
+      'workspaces.write',
+      db
+        .update(t.workspaces)
+        .set({ ...change, updatedAt })
+        .where(eq(t.workspaces.id, ws.id)),
+    )
+    Object.assign(ws, change, { updatedAt })
+  }
+  const next = (settingsWrites.get(ws) ?? Promise.resolve()).then(write, write)
+  settingsWrites.set(ws, next)
+  return next
 }
 
 /* Who hears that a workspace's frame statuses changed: its open canvases,
@@ -347,6 +349,8 @@ export function onFrameStatusesChanged(listener: (workspaceId: string) => void) 
 async function setFrameStatuses(ws: WorkspaceRecord, frameStatuses: FrameStatus[] | null): Promise<void> {
   await storeSettings(ws, { frameStatuses })
   afterCommit(() => statusesChanged(ws.id))
+  /* stored already: open canvases hear of it, whatever becomes of the rest of the request */
+  await checkpoint()
 }
 
 /* Who hears that a canvas went private without a request on that canvas: the
