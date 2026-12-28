@@ -484,7 +484,7 @@ export function deleteDecision(canvasId: string, id: string, by: string): Promis
     const dismissed = await tx
       .update(t.memoryProposals)
       .set({ status: 'dismissed', resolvedBy: by, resolvedAt: Date.now() })
-      .where(and(eq(t.memoryProposals.canvasId, canvasId), eq(t.memoryProposals.status, 'pending'), quoting))
+      .where(and(pendingOn(canvasId), quoting))
       .returning()
     return dismissed.map(proposalOf)
   })
@@ -501,28 +501,32 @@ export function insertProposal(canvasId: string, proposal: MemoryProposal): Prom
     const found = await tx.select({ id: t.decisions.id }).from(t.decisions).where(evidence).for('update')
     if (found.length < proposal.basedOn.length) return false
     await tx.update(t.decisions).set({ distilledAt: proposal.at }).where(evidence)
-    await tx.insert(t.memoryProposals).values(storable(proposalRow(canvasId, proposal)))
+    const { basedOn, ...row } = proposal
+    await tx.insert(t.memoryProposals).values(storable({ ...row, canvasId, basedOn: basedOn.join(',') }))
     return true
   })
 }
 
-export function saveProposal(rows: RowBatch, canvasId: string, p: MemoryProposal) {
-  rows.put(t.memoryProposals, proposalRow(canvasId, p), ['status', 'resolvedBy', 'resolvedAt'])
+/** Answer a suggested rule that is still pending: undefined when it is not. `then` goes with the answer: when it
+ *  throws, the suggestion stays pending. */
+export function answerProposal(
+  canvasId: string,
+  id: string,
+  answer: Required<Pick<MemoryProposal, 'status' | 'resolvedBy' | 'resolvedAt'>>,
+  then: (proposal: MemoryProposal) => void,
+): Promise<MemoryProposal | undefined> {
+  return db.transaction(async (tx) => {
+    const pending = and(eq(t.memoryProposals.id, id), pendingOn(canvasId))
+    const [row] = await tx.update(t.memoryProposals).set(answer).where(pending).returning()
+    if (!row) return undefined
+    const proposal = proposalOf(row)
+    then(proposal)
+    return proposal
+  })
 }
 
-const proposalRow = (canvasId: string, p: MemoryProposal) => ({
-  id: p.id,
-  canvasId,
-  guideName: p.guideName,
-  guideTitle: p.guideTitle ?? null,
-  rule: p.rule,
-  rationale: p.rationale,
-  basedOn: p.basedOn.join(','),
-  at: p.at,
-  status: p.status,
-  resolvedBy: p.resolvedBy ?? null,
-  resolvedAt: p.resolvedAt ?? null,
-})
+const pendingOn = (canvasId: string) =>
+  and(eq(t.memoryProposals.canvasId, canvasId), eq(t.memoryProposals.status, 'pending'))
 
 /** Persist a duplicated page as one unit: the canvas's new page list and
  * every copied frame land together or not at all, so a copy is never half

@@ -98,9 +98,10 @@ page: [INDEX.md](INDEX.md).
   Decisions and suggested rules (`decisions`, `memory_proposals`; `server/canvas/actions/memory.ts`) are never in memory:
   a join and the distiller (`server/canvas/distill.ts`) read the newest 100 of each from Postgres
   (`persist.readDecisions`, `persist.readProposals`). What a room hears of them while a join reads, the join sends after
-  `init` (`hearWhileReading` in `server/realtime/broadcast.ts`). A new decision, and an answer to a suggestion, are
-  stored with their operation; a deletion, a summary and a suggestion at once, each in one transaction. A suggestion is
-  not stored when one of its decisions was deleted while the model was at work. Tests: `designMemory.test.ts`,
+  `init` (`hearWhileReading` in `server/realtime/broadcast.ts`). A new decision is
+  stored with its operation; everything else at once, each in one transaction. A suggestion is not stored when one of
+  its decisions was deleted while the model was at work. Of two answers to a suggestion the first counts
+  (`persist.answerProposal`), and it stays open when its rule does not fit into the guide. Tests: `designMemory.test.ts`,
   `roomJoin.test.ts`, `decisions.browser.test.ts`.
 
 - Tasks in memory (`server/canvas/actions/taskLog.ts`, `tasks` and `feedback` in `server/db/persist.ts`): a canvas's agent tasks

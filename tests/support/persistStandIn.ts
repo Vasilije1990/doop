@@ -115,7 +115,7 @@ const standIn: Persist = {
   setDecisionSummary: notFound,
   deleteDecision: notFound,
   insertProposal: async () => true,
-  saveProposal: nothing,
+  answerProposal: notFound,
   readDecisions: async (canvasId) => decisionsOf(canvasId),
   hasDecision: async (canvasId, text) => decisionsOf(canvasId).some((decision) => decision.text === text),
   readProposals: none,

@@ -104,32 +104,27 @@ export async function addProposal(
 }
 
 /** A human accepted (rule lands in the guide, versioned like any edit) or
- *  dismissed a proposal. */
-export const resolveProposal = atomic(async function resolveProposal(
+ *  dismissed a proposal. The first answer counts, and later ones get that one back. */
+export async function resolveProposal(
   canvasId: string,
   proposalId: string,
   accept: boolean,
   actor: Actor,
 ): Promise<MemoryProposal | undefined> {
-  const found = (await persist.readProposals(canvasId)).find((p) => p.id === proposalId)
-  if (!found || found.status !== 'pending') return found
-  if (accept) {
-    const guide = store.getGuidelines(canvasId).find((d) => d.name === found.guideName)
-    const markdown = guide
-      ? `${guide.markdown}\n\n${found.rule}`
-      : `# ${found.guideTitle ?? guidelineTitle({ name: found.guideName })}\n\n${found.rule}`
-    /* two people may accept it at once */
-    if (!guide?.markdown.includes(found.rule))
-      setGuideline(canvasId, found.guideName, markdown, actor, undefined, guide ? undefined : found.guideTitle)
-  }
-  const proposal: MemoryProposal = {
-    ...found,
-    status: accept ? 'accepted' : 'dismissed',
-    resolvedBy: actor.name,
-    resolvedAt: Date.now(),
-  }
-  stored.saveProposal(canvasId, proposal)
-  broadcast(canvasId, { type: 'proposal', proposal })
-  if (accept) logActivity(canvasId, actor, `accepted a Memory rule into “${proposal.guideName}”`)
+  keep()
+  const answer = { status: accept ? 'accepted' : 'dismissed', resolvedBy: actor.name, resolvedAt: Date.now() } as const
+  const answering = persist.answerProposal(canvasId, proposalId, answer, (proposal) => {
+    if (accept) addRule(canvasId, proposal, actor)
+  })
+  const proposal = await mustSave('memory.answer', answering)
+  if (!proposal) return (await persist.readProposals(canvasId)).find((p) => p.id === proposalId)
+  detached(() => broadcast(canvasId, { type: 'proposal', proposal }))
   return proposal
-})
+}
+
+function addRule(canvasId: string, { guideName, guideTitle, rule }: MemoryProposal, actor: Actor) {
+  const guide = store.getGuidelines(canvasId).find((d) => d.name === guideName)
+  const before = guide ? guide.markdown : `# ${guideTitle ?? guidelineTitle({ name: guideName })}`
+  setGuideline(canvasId, guideName, `${before}\n\n${rule}`, actor, undefined, guide ? undefined : guideTitle)
+  logActivity(canvasId, actor, `accepted a Memory rule into “${guideName}”`)
+}

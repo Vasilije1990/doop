@@ -71,7 +71,7 @@ it('dismisses the pending suggestions that quote a deleted decision, and only th
   await suggest('- Round and green', [round, green])
   await suggest('- Green', [green])
   const accepted = await suggest('- Round', [round])
-  await transaction(() => actions.resolveProposal(canvasId, accepted!.id, true, ada))
+  await answer(accepted!.id, true)
   await actions.deleteDecision(canvasId, round, ada)
   expect(await statuses()).toEqual({ '- Round and green': 'dismissed', '- Green': 'pending', '- Round': 'accepted' })
   expect(room.at(-1)).toMatchObject({ type: 'proposal', proposal: { status: 'dismissed', resolvedBy: 'Ada' } })
@@ -96,13 +96,35 @@ it('stores no suggestion from a decision that was deleted meanwhile, and uses no
   expect((await persist.readDecisions(canvasId))[0]?.distilledAt).toBeGreaterThan(0)
 })
 
-it('adds an accepted rule to its guide once, although two people accept it at the same moment', async () => {
-  const suggestion = await suggest('- Round', [await decide('Round')])
-  const accept = () => transaction(() => actions.resolveProposal(canvasId, suggestion!.id, true, ada))
-  await Promise.all([accept(), accept()])
-  await accept()
-  expect(store.getGuidelines(canvasId).map((guide) => guide.markdown)).toEqual(['# Buttons\n\n- Round'])
-  expect(await statuses()).toEqual({ '- Round': 'accepted' })
+const answer = (id: string, accept: boolean, by = ada) =>
+  transaction(() => actions.resolveProposal(canvasId, id, accept, by))
+const guides = () => store.getGuidelines(canvasId).map((guide) => guide.markdown)
+
+it('takes the first answer to a suggestion, and gives it to whoever answers at the same moment', async () => {
+  const [accepted, dismissed] = [
+    await suggest('- Round', [await decide('Round')]),
+    await suggest('- Green', [await decide('Green')]),
+  ]
+  const first = await Promise.all([true, false, true].map((accept) => answer(accepted!.id, accept)))
+  expect(first.map((proposal) => proposal?.status)).toEqual(['accepted', 'accepted', 'accepted'])
+  const second = await Promise.all([false, true].map((accept) => answer(dismissed!.id, accept)))
+  expect(second.map((proposal) => proposal?.status)).toEqual(['dismissed', 'dismissed'])
+  expect(guides()).toEqual(['# Buttons\n\n- Round'])
+  expect(told().slice(-2)).toEqual(['proposal', 'proposal'])
+})
+
+it('adds a rule that another one begins with, and leaves a suggestion open whose rule does not fit', async () => {
+  await transaction(async () => actions.setGuideline(canvasId, 'buttons', '- Round only on phones', ada))
+  const { id } = (await suggest('- Round', [await decide('Round')]))!
+  await answer(id, true)
+  expect(guides()).toEqual(['- Round only on phones\n\n- Round'])
+
+  const long = 'x'.repeat(actions.MAX_GUIDELINE_CHARS)
+  await transaction(async () => actions.setGuideline(canvasId, 'buttons', long, ada))
+  const other = (await suggest('- Green', [await decide('Green')]))!
+  await expect(answer(other.id, true)).rejects.toThrow(/the limit is 24000/)
+  expect(guides()).toEqual([long])
+  expect(await statuses()).toEqual({ '- Round': 'accepted', '- Green': 'pending' })
 })
 
 it('distills a decision into a summary and a suggestion, unless it is deleted while the model is at work', async () => {
