@@ -110,6 +110,28 @@ describe.skipIf(!findBrowserPath())('a pick in a frame that others change', { ti
     expect(await picked()).toBe('#late')
   })
 
+  it('is grouped by ⌘G when the next chunk comes right after the frame has said where the layer is', async () => {
+    await openStream()
+    await holdReplies('doop:inspect-result')
+    await page.evaluate(() => {
+      window.drawingHarness.pick({ frameId: 'layers', selector: 'body:nth-of-type(1) > p:nth-of-type(1)' })
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', metaKey: true, bubbles: true }))
+    })
+    await page.waitForFunction(() => !!window.heldReplies?.events.length)
+    await frameBarrier(page)
+    await page.evaluate(
+      async (next) => {
+        window.releaseReplies()
+        /* the canvas acts on the answer first */
+        await new Promise((resolve) => setTimeout(resolve))
+        void window.drawingHarness.room(next)
+      },
+      design(shape('shape'), 2),
+    )
+    await expect.poll(() => saved[0]!.html).toContain('<div data-doop-name="Group"><p>Written</p></div>')
+    expect((await state()).notice).toBeNull()
+  })
+
   it('goes without a word when somebody removes the element as it is clicked', async () => {
     const shows = await openFrame()
     const { x, y } = await visibleDrawing('Layers', '#shape')

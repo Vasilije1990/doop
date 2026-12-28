@@ -526,10 +526,14 @@ async function freedPlacements(
 }
 
 async function groupKeepingLayout(p: Picked, name: string) {
-  if (await groupPlaced(p, name, false)) return
+  const placed = groupPlaced(p, name, false)
   /* a root layer's box is the body, which the tree does not list */
   const parent = placeOf(buildLayerTree(p.frame.html), p.selectors[0]!)?.parent
-  const style = await inheritedLayout(p.frame.id, parent?.selector ?? BODY_PATH)
+  /* asked along with that, not after it: an agent writing into the frame changes it again within
+     moments, and then there is no grouping */
+  const flow = inheritedLayout(p.frame.id, parent?.selector ?? BODY_PATH)
+  if (await placed) return
+  const style = await flow
   if (style === null) {
     notice(t('actions.groupGridFailed'))
     return
