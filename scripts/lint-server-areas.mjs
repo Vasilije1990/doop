@@ -1,9 +1,9 @@
 /* The areas of server/ and the order they stand in, for `boundaries/server-areas` (scripts/lint-import-boundaries.mjs).
    What each area is for: docs/architecture/README.md, "Where to change the server". */
 
-/** Above every area: what puts them together, to answer a request or a socket message or to start the server. */
+/** Above every area: what puts them together, to answer a request or to start the server. That is the routes/ folder of
+ *  each area, http/middleware/ and the files LOOSE names so. */
 export const TOP = '(top)'
-export const TOP_FOLDERS = ['routes', 'http/middleware', 'realtime']
 
 /** Lowest first. A file imports from its own area and from those before it. */
 export const AREAS = [
@@ -21,6 +21,7 @@ export const AREAS = [
   'extensions',
   'accounts',
   'agents',
+  'realtime',
   TOP,
 ]
 

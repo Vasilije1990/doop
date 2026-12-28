@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AREAS, LOOSE, POINTING_UP, TOP, TOP_FOLDERS } from './lint-server-areas.mjs'
+import { AREAS, LOOSE, POINTING_UP, TOP } from './lint-server-areas.mjs'
 
 /* The layer boundaries between shared/, src/, actors/ and server/, as an oxlint JS plugin
    (`jsPlugins` in .oxlintrc.json; .context/CODESTYLE.md#layer-boundaries). Each import is
@@ -188,13 +188,15 @@ const layers = {
 /** A file of server/ as scripts/lint-server-areas.mjs names it: its path in there, without the ending. */
 const serverName = (file) => file.replace(/^server\//, '').replace(/\.\w+$/, '')
 
+/** The area of a file of server/. A folder that is none is answered as it is, whatever is inside it. */
 function areaOf(name) {
-  if (!name.includes('/')) return LOOSE[name]
-  return TOP_FOLDERS.some((folder) => `/${name}`.includes(`/${folder}/`)) ? TOP : name.split('/')[0]
+  const [folder, inner, file] = name.split('/')
+  if (!inner) return LOOSE[name]
+  const atTop = file && (inner === 'routes' || (folder === 'http' && inner === 'middleware'))
+  return atTop && AREAS.includes(folder) ? TOP : folder
 }
 
-const areaName = (area) =>
-  area === TOP ? 'the top (routes, middleware, realtime/ and what starts the server)' : `${area}/`
+const areaName = (area) => (area === TOP ? 'the top (routes, middleware and what starts the server)' : `${area}/`)
 
 const serverAreas = {
   meta: {

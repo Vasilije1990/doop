@@ -111,7 +111,7 @@ const AREA_PROBES: [string, string, number][] = [
   /* a type is gone at run time; `import { type X }` still loads the file */
   ['server/canvas/type.ts', "import type { Run } from '../agents/resident.ts'", 0],
   ['server/canvas/inlineType.ts', "import { type Run } from '../agents/resident.ts'", 1],
-  /* routes, middleware, realtime/ and the start-up files stand above every area */
+  /* routes, middleware and the start-up files stand above every area, and realtime/ is the highest area */
   [
     'server/agents/top.ts',
     "import { a } from './routes/mcp.ts'\nimport { b } from '../http/middleware/session.ts'\nimport { c } from '../realtime/access.ts'\nimport { d } from '../wiring.ts'",
@@ -122,16 +122,20 @@ const AREA_PROBES: [string, string, number][] = [
     "import { run } from '../../agents/resident.ts'\nimport { c } from '../../realtime/access.ts'",
     0,
   ],
-  [
-    'server/realtime/ok.ts',
-    "import { run } from '../agents/resident.ts'\nimport { a } from '../agents/routes/mcp.ts'",
-    0,
-  ],
+  ['server/realtime/ok.ts', "import { run } from '../agents/resident.ts'", 0],
+  ['server/realtime/up.ts', "import { a } from '../agents/routes/mcp.ts'", 1],
   /* the settings are read by everyone, so they import from no area above lib/ */
   ['server/envOrigin.ts', "import { store } from './canvas/store.ts'", 1],
   /* every other file has an area */
   ['server/loose.ts', 'export const x = 1', 1],
   ['server/misc/lost.ts', "import { run } from '../agents/resident.ts'", 1],
+  /* a folder is an area or it is not, whatever the folders inside it are called */
+  ['server/misc/routes/lost.ts', 'export const x = 1', 1],
+  ['server/misc/realtime/lost.ts', 'export const x = 1', 1],
+  ['server/routes/old.ts', 'export const x = 1', 1],
+  ['server/middleware/old.ts', 'export const x = 1', 1],
+  ['server/canvas/realtime/nested.ts', "import { run } from '../../agents/resident.ts'", 1],
+  ['server/canvas/middleware/nested.ts', "import { run } from '../../agents/resident.ts'", 1],
   /* an import on the list passes, and an entry whose import is gone is asked back */
   ['server/ops/listed.ts', "import { store } from '../canvas/store.ts'", 0],
   ['server/ops/listedAndNew.ts', "import { store } from '../canvas/store.ts'\nimport { d } from '../db/index.ts'", 1],
@@ -210,6 +214,8 @@ describe('server areas lint rule', () => {
     )
     expect(message('server/loose.ts')).toContain('Put this file in the folder of its area')
     expect(message('server/misc/lost.ts')).toContain('server/misc/ is not an area.')
+    expect(message('server/misc/routes/lost.ts')).toContain('server/misc/ is not an area.')
+    expect(message('server/routes/old.ts')).toContain('server/routes/ is not an area.')
     expect(message('server/ops/listedAndNew.ts')).toContain("'../db/index.ts' points up, from ops/ to db/.")
     expect(message('server/ops/gone.ts')).toContain('This file no longer imports canvas/store')
   })
