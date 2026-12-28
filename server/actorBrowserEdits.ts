@@ -17,7 +17,7 @@ import { browserEditSettingsFor } from './actorDryRun.ts'
 import { browserCommit, deliver, recover } from './actorHost.ts'
 import { appliedRevision } from './actorWriters.ts'
 import { isActorCanvas } from './actorFrames.ts'
-import { stand } from './journal.ts'
+import { keep, stand } from './journal.ts'
 import { store } from './store.ts'
 
 /**
@@ -233,6 +233,8 @@ export async function editPropertyThroughActor(frame: Frame, input: unknown, act
       answer = await send()
     }
     if (answer.kind !== 'committed' && answer.kind !== 'repeated') return answer
+    /* the actor has the edit: so whoever asked is told, whatever others lose */
+    keep()
     const { event, kind, version, changed } = answer
     if (event) await within(deadline, canvasId, () => deliverBrowserCommit(canvasId, event))
     // A cold read can file and acknowledge the version before a retry.

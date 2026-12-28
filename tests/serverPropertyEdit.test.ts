@@ -19,7 +19,7 @@ const persist = await import('../server/db/persist.ts')
 const { RowBatch } = await import('../server/db/writes/rowBatch.ts')
 const { store } = await import('../server/store.ts')
 const actions = await import('../server/actions.ts')
-const { transaction } = await import('../server/journal.ts')
+const { restOn, transaction } = await import('../server/journal.ts')
 const { runPropertyWrite } = await import('../server/canvasWrites.ts')
 
 const ada: Actor = { name: 'Ada', kind: 'user', color: '#2743ee' }
@@ -51,26 +51,30 @@ async function placedButton() {
   })
   await persist.settleWrites((id) => store.getFrame(id))
   heard = []
+  /* as a request does it: the answer rests on the canvas */
   const relabel = (value: string) =>
-    runPropertyWrite(
-      frame,
-      {
-        type: 'set-component-property',
-        requestId: `server:${Date.now()}:${value}`,
-        canvasId: canvas.id,
-        frameId: frame.id,
-        baseVersion: frame.updatedAt,
-        componentId: button.id,
-        revision: button.rev,
-        instanceId: 'abc123',
-        property: 'label',
-        expected: { kind: 'literal', value: 'Buy' },
-        expectedValue: 'Buy',
-        next: { kind: 'literal', value },
-      },
-      ada,
-      'ada',
-    )
+    transaction(async () => {
+      restOn(canvas.id)
+      return runPropertyWrite(
+        frame,
+        {
+          type: 'set-component-property',
+          requestId: `server:${Date.now()}:${value}`,
+          canvasId: canvas.id,
+          frameId: frame.id,
+          baseVersion: frame.updatedAt,
+          componentId: button.id,
+          revision: button.rev,
+          instanceId: 'abc123',
+          property: 'label',
+          expected: { kind: 'literal', value: 'Buy' },
+          expectedValue: 'Buy',
+          next: { kind: 'literal', value },
+        },
+        ada,
+        'ada',
+      )
+    })
   const stored = async () => (await db.select().from(frames).where(eq(frames.id, frame.id)))[0]!
   const activity = async () => (await persist.readActivity(canvas.id, 50)).map((line) => line.message)
   return { canvas, frame, relabel, stored, activity }

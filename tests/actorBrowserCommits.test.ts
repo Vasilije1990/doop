@@ -222,6 +222,36 @@ it('answers an edit the actor took as done, though others lose a change of the c
   expect(through).toMatchObject({ frame: { name: 'Through' } })
 })
 
+it.each(['committed', 'repeated'])('answers a property edit the actor has %s as done just the same', async (kind) => {
+  const frame = store.getFrame(frameId)!
+  const other = changeOnItsWay(canvasId)
+  current.actor = {
+    propertyEdit: async () => {
+      await other.refuse()
+      return { kind, version: frame.updatedAt, changed: true }
+    },
+  }
+  const answer = await transaction(async () => {
+    restOn(canvasId)
+    const edit = {
+      type: 'set-component-property',
+      requestId: `actor:${Date.now()}:label`,
+      canvasId,
+      frameId,
+      baseVersion: frame.updatedAt,
+      componentId: 'cbutton001',
+      revision: 1,
+      instanceId: 'abc123',
+      property: 'label',
+      expected: { kind: 'literal', value: 'Buy' },
+      expectedValue: 'Buy',
+      next: { kind: 'literal', value: 'Order' },
+    }
+    return browser.editPropertyThroughActor(frame, edit, ada, 'ada')
+  })
+  expect(answer).toMatchObject({ kind, version: frame.updatedAt })
+})
+
 it('gives up on an actor that does not answer within the deadline, trying twice', async () => {
   browser.throughLimits.ms = 100
   played.browserEdit.mockImplementation(() => new Promise(() => {}))

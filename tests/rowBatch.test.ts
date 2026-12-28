@@ -15,6 +15,7 @@ vi.mock('../server/db/index.ts', async () => {
 
 const { RowBatch } = await import('../server/db/writes/rowBatch.ts')
 const { db } = await import('../server/db/index.ts')
+const { listGuidelineVersions, saveGuidelineVersion } = await import('../server/db/persist.ts')
 const t = await import('../server/db/schema.ts')
 
 const line = (id: string, message = id) => ({
@@ -100,6 +101,19 @@ it('sends a batch once more when no answer came, whether it had landed or not', 
   sent.mockClear()
   await expect(lost.store()).rejects.toMatchObject({ cause: cut })
   expect(sent).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the 50 newest versions of a style guide, also when the last one is sent twice', async () => {
+  const save = async (at: number, times = 1) => {
+    const rows = new RowBatch()
+    saveGuidelineVersion(rows, 'c1', 'voice', `# ${at}`, 'Ada', at)
+    for (let time = 0; time < times; time++) await rows.store()
+  }
+  const kept = async () => (await listGuidelineVersions('c1', 'voice')).map(({ savedAt }) => savedAt)
+  for (let at = 1; at <= 51; at++) await save(at)
+  expect(await kept()).toEqual(Array.from({ length: 50 }, (_, index) => 51 - index))
+  await save(52, 2)
+  expect(await kept()).toEqual(Array.from({ length: 50 }, (_, index) => 52 - index))
 })
 
 it('stores text as Postgres can hold it: without U+0000, half an emoji as U+FFFD, in jsonb too', async () => {

@@ -333,7 +333,8 @@ export function mustHold() {
 }
 
 /** Called before the operation stores something it was asked for at once, not with its commit (an invitation, an
- *  upload, a copy): from here on nothing that happens to other changes undoes it or fails it. Whatever else it
+ *  upload, a copy), or as it learns that this is stored (a property edit): from here on nothing that happens to
+ *  other changes undoes it or fails it. Whatever else it
  *  writes at once (the pictures in a frame it saves, a token renewed elsewhere) does not call this: nobody sees
  *  that when the rest is undone, and must not be told "done" for it. */
 export function keep() {

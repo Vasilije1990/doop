@@ -424,12 +424,20 @@ export function saveGuidelineVersion(
   by: string,
   at: number,
 ) {
-  rows.put(t.guidelineVersions, { id: nanoid(10), canvasId, name, markdown, savedAt: at, savedBy: by })
-  /* the oldest make room for it: a batch reads the table as it is without its own rows */
+  const id = nanoid(10)
+  rows.put(t.guidelineVersions, { id, canvasId, name, markdown, savedAt: at, savedBy: by })
+  /* the oldest of the others make room for it: a batch reads the table without its own rows, but with them when it is
+     sent again */
   const excess = db
     .select({ id: t.guidelineVersions.id })
     .from(t.guidelineVersions)
-    .where(and(eq(t.guidelineVersions.canvasId, canvasId), eq(t.guidelineVersions.name, storable(name))))
+    .where(
+      and(
+        eq(t.guidelineVersions.canvasId, canvasId),
+        eq(t.guidelineVersions.name, storable(name)),
+        ne(t.guidelineVersions.id, id),
+      ),
+    )
     .orderBy(desc(t.guidelineVersions.savedAt))
     .offset(MAX_GUIDELINE_VERSIONS - 1)
   rows.also(

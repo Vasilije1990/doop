@@ -67,11 +67,12 @@ page: [INDEX.md](INDEX.md).
     part of it (`checkpoint()`) was undone.
   - It is undone or failed for others' changes only when nothing it was asked for stays, or whoever asked would do it a
     second time. That stays once a checkpoint of it is stored, once it is stored at once (`keep()` before the write: an
-    invitation, link access, a copy, an uploaded or generated picture), or once it is stored elsewhere. The operation's
-    rows are then stored as they are without the changes that were undone. Whatever else it writes at once does not count
-    and needs no call (the pictures in a frame it saves, a token renewed, a task charged): nobody sees that when the rest
-    is undone, and to be told "done" would lose the rest unheard. An operation that was undone already writes nothing
-    at once (`onWrite` in `server/db/writes/lifecycle.ts`).
+    invitation, link access, a copy, an uploaded or generated picture; or as soon as it is known to be stored: a guarded
+    property edit), or once it is stored elsewhere. The operation's rows are then stored as they are without the changes
+    that were undone. Whatever else it writes at once does not count and needs no call (the pictures in a frame it
+    saves, a token renewed, a task charged): nobody sees that when the rest is undone, and to be told "done" would lose
+    the rest unheard. An operation that was undone already writes nothing at once (`onWrite` in
+    `server/db/writes/lifecycle.ts`).
   - What is stored elsewhere stands: a page copy, a guarded property edit, a write on an actor, a card, a canvas's
     deletion. The operation calls `stand()` before it sends it, which refuses one that was undone already, and is not
     undone for its own rows either: the ones Postgres does not take are kept and stored later (`owe`), without the ones
