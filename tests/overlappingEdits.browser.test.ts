@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { HTTPRequest, Page } from 'puppeteer-core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { canvasPages } from '../shared/pages'
 import type { Frame } from '../shared/types'
 import { editingFrame, pagePerTest, serveBuilt, type BuiltServer } from './browser'
@@ -23,7 +23,7 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
   const line = new Map<string, Promise<void>>()
   const SAVES = '/elements/'
   const READS = '/frame-views'
-  /** The next saves are answered as not stored (server/notSaved.ts), each with the seconds after which to ask again. */
+  /** The next saves are answered as not stored (server/db/writes/notSaved.ts), each with the seconds after which to ask again. */
   let notStored: string[] = []
 
   beforeAll(async () => {

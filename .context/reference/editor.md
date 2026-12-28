@@ -59,7 +59,7 @@ page: [INDEX.md](INDEX.md).
   hears it out (`connect` in `src/lib/frameSession.ts`). Only a reload can still be faster than that. The element is
   named by its `data-doop-id`. A text without one gets it as it is opened: the runtime picks the id and says where the
   text stands (`text-named`; a path counted from the body, since a design may repeat an HTML id).
-  `PATCH /api/frames/:id/elements/:elementId` (`server/routes/frameElements.ts`, the
+  `PATCH /api/frames/:id/elements/:elementId` (`server/canvas/routes/frameElements.ts`, the
   `edit-element` canvas write, `shared/elementEdit.ts`) takes what the element says now (`html`), what it said before
   (`was`) and, until the server has given it its id, that place with the version this editor read (`at`). Nothing is
   written (409) when the text is gone or no longer says what `was` there, or when it has no id yet and the frame's HTML
@@ -449,7 +449,7 @@ page: [INDEX.md](INDEX.md).
   selected; with one selected, or an element picked in it, only the links into and out of it, as
   Figma does); MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototype.browser.test.ts` drives the player in Chromium.
-- MCP and the Doop Agent share the `get_prototype` reader (`server/prototypeIndex.ts`). It snapshots
+- MCP and the Doop Agent share the `get_prototype` reader (`server/canvas/prototypeIndex.ts`). It snapshots
   frame order, names, flow starts and documents in one turn. One worker expands compact instances
   and scans changed documents in batches. A 16 MiB cache holds up to 8,192 encoded scan results
   keyed by the loaded document, including negative results. A rerender or reload gets a new key.

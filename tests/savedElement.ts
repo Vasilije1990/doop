@@ -3,7 +3,7 @@ import { editElement } from '../shared/elementEdit'
 import { stampElementId } from '../shared/elementIds'
 import type { Frame } from '../shared/types'
 
-/** What the editor sends to save one element (server/routes/frameElements.ts). */
+/** What the editor sends to save one element (server/canvas/routes/frameElements.ts). */
 export interface ElementSave {
   html?: string
   was?: string

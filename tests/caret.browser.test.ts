@@ -1,6 +1,6 @@
 import type { Page } from 'puppeteer-core'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import type { selectedIn } from '../src/frame-runtime/caret'
 import { fixtureUrl, pagePerTest } from './browser'
 

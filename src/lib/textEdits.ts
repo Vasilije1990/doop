@@ -42,7 +42,7 @@ const heldFrame = (frameId: string) => useStore.getState().canvas?.frames.find((
 /** Somebody else's version of the frame is on its way here. */
 const isUnread = (frameId: string) => !!useStore.getState().pendingFrames[frameId]
 
-/** the frame the server was last told somebody types in here: no agent redesigns it meanwhile (server/frameRewrite.ts) */
+/** the frame the server was last told somebody types in here: no agent redesigns it meanwhile (server/canvas/frames/frameRewrite.ts) */
 let typingIn: string | null = null
 function sayTyping(frameId: string | null) {
   typingIn = frameId
@@ -124,7 +124,7 @@ export function saveText(
   const change = rewriteElement(frame.html, id, markup)
   /* markup the browser reads as something else, such as a link inside a link */
   if (change === 'malformed') return 'whole'
-  /* The server puts an address in place of a file (server/frameAssets.ts): an undo of this text alone would not find it
+  /* The server puts an address in place of a file (server/canvas/frames/frameAssets.ts): an undo of this text alone would not find it
      as it was sent. */
   if (typeof change === 'object' && (holdsFile(change.before) || holdsFile(change.after))) return 'whole'
   if (edit) edit.text = text

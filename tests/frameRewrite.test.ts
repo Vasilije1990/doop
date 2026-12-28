@@ -7,18 +7,19 @@ import type { Conn } from '../server/realtime/rooms.ts'
 import { changeOnItsWay } from './support/refusedChange.ts'
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
-vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
-const actions = await import('../server/actions.ts')
-const { store } = await import('../server/store.ts')
-const { buildMcpServer } = await import('../server/mcp.ts')
-const { execTool, newRunState } = await import('../server/resident.ts')
-const { joinConnection, leaveConnection } = await import('../server/realtime/rooms.ts')
-const { detached, keep, transaction } = await import('../server/journal.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { store } = await import('../server/canvas/store.ts')
+const { buildMcpServer } = await import('../server/agents/mcp.ts')
+const { execTool, newRunState } = await import('../server/agents/resident.ts')
+const { findTypistsThrough } = await import('../server/canvas/frames/frameInUse.ts')
+const { joinConnection, leaveConnection, typistIn } = await import('../server/realtime/rooms.ts')
+const { detached, keep, transaction } = await import('../server/db/writes/journal.ts')
 
-/* An agent's rewrite of a whole frame (server/frameRewrite.ts): it lands on the design the agent has read, and on
+/* An agent's rewrite of a whole frame (server/canvas/frames/frameRewrite.ts): it lands on the design the agent has read, and on
    nothing else. */
 
 const ada: Actor = { name: 'Ada', kind: 'user', color: '#2743ee' }
@@ -31,6 +32,7 @@ beforeEach(() => {
     () => {},
     () => {},
   )
+  findTypistsThrough(typistIn)
   canvasId = store.createCanvas('rewrites', 'owner').id
 })
 afterEach(() => vi.restoreAllMocks())

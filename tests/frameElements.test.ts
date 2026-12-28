@@ -3,7 +3,7 @@ import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DryRunCommand, RunResult } from '../actors/actor.ts'
-import type { HostActor } from '../server/actorHost.ts'
+import type { HostActor } from '../server/canvas/actor/actorHost.ts'
 import type { Actor, Frame, ServerMessage } from '../shared/types.ts'
 import { withElement, type ElementSave } from './savedElement.ts'
 import { changeOnItsWay } from './support/refusedChange.ts'
@@ -13,24 +13,26 @@ import { changeOnItsWay } from './support/refusedChange.ts'
    writes and on one its actor writes, which the test plays. */
 
 /* access reads from the server's memory: there is no database here */
-vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+vi.mock('../server/workspaces/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
-vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
-vi.mock('../server/actorClient.ts', () => ({ actors: { CanvasActor: { get: vi.fn(), prepareWebsocket: vi.fn() } } }))
+vi.mock('../server/assets/fonts.ts', () => ({ fontsForCanvas: () => [] }))
+vi.mock('../server/canvas/actor/actorClient.ts', () => ({
+  actors: { CanvasActor: { get: vi.fn(), prepareWebsocket: vi.fn() } },
+}))
 
-const actions = await import('../server/actions.ts')
-const { setActorCanvas } = await import('../server/actorFrames.ts')
-const { setHostActor } = await import('../server/actorHost.ts')
-const { noteAppliedBaseline } = await import('../server/actorWriters.ts')
-const { resting } = await import('../server/commitQueue.ts')
+const actions = await import('../server/canvas/actions.ts')
+const { setActorCanvas } = await import('../server/canvas/actor/actorFrames.ts')
+const { setHostActor } = await import('../server/canvas/actor/actorHost.ts')
+const { noteAppliedBaseline } = await import('../server/canvas/actor/actorWriters.ts')
+const { resting } = await import('../server/db/writes/commitQueue.ts')
 const persist = await import('../server/db/persist.ts')
-const { routeErrorAnswer } = await import('../server/http.ts')
-const { detached } = await import('../server/journal.ts')
-const { canvasRefusal, notSaved, undoRequest } = await import('../server/middleware/errors.ts')
-const { requestOperation } = await import('../server/middleware/operation.ts')
-const { mountCommentRoutes } = await import('../server/routes/comments.ts')
-const { mountFrameElementRoutes } = await import('../server/routes/frameElements.ts')
-const { store } = await import('../server/store.ts')
+const { routeErrorAnswer } = await import('../server/http/http.ts')
+const { detached } = await import('../server/db/writes/journal.ts')
+const { canvasRefusal, notSaved, undoRequest } = await import('../server/http/middleware/errors.ts')
+const { requestOperation } = await import('../server/http/middleware/operation.ts')
+const { mountCommentRoutes } = await import('../server/canvas/routes/comments.ts')
+const { mountFrameElementRoutes } = await import('../server/canvas/routes/frameElements.ts')
+const { store } = await import('../server/canvas/store.ts')
 
 const ada: Actor = { name: 'Ada', kind: 'user', color: '#2743ee' }
 const page = (headline: string) => `<!doctype html><html><head></head><body>${headline}<p>From $10</p></body></html>`

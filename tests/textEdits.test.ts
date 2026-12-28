@@ -36,7 +36,7 @@ let sentInits: RequestInit[]
 /** the server cannot be reached, or only not for the next request */
 let down: boolean | 'once' = false
 /** The next answers say that nothing was stored, each with the seconds after which to ask again
- *  (server/notSaved.ts). */
+ *  (server/db/writes/notSaved.ts). */
 let notStored: string[] = []
 /** what the server's answers wait for, until `release` */
 let held: Promise<void> | undefined

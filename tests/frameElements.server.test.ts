@@ -3,7 +3,7 @@ import WebSocket from 'ws'
 import type { Frame } from '../shared/types.ts'
 import { Client, sharedServer, type Server } from './harness.ts'
 
-/* A text typed in a frame, saved as that one element (server/routes/frameElements.ts), beside other people and agents
+/* A text typed in a frame, saved as that one element (server/canvas/routes/frameElements.ts), beside other people and agents
    at work in the same frame. */
 
 const PATH = 'body > main > h1'

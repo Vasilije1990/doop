@@ -1,6 +1,6 @@
 import type { Page } from 'puppeteer-core'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { findBrowserPath } from '../server/screenshot'
+import { findBrowserPath } from '../server/render/screenshot'
 import { editElement } from '../shared/elementEdit'
 import type { rewriteElement } from '../src/lib/layers'
 import { fixtureUrl, pagePerTest } from './browser'
