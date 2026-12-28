@@ -434,14 +434,7 @@ export async function acceptInvites(userId: string, email: string): Promise<void
   const clean = email.trim().toLowerCase()
   const rows = await db.select().from(t.workspaceInvites).where(eq(t.workspaceInvites.email, clean))
   for (const invite of rows) {
-    const ws = await getWorkspace(invite.workspaceId)
-    if (!ws) {
-      /* the workspace is gone; nothing to wait for */
-      await db.delete(t.workspaceInvites).where(eq(t.workspaceInvites.id, invite.id))
-      continue
-    }
-    if (!(await workspaceActive(ws.id))) continue
-    await acceptInvite(userId, invite)
+    if (await workspaceActive(invite.workspaceId)) await acceptInvite(userId, invite)
   }
 }
 

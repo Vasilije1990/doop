@@ -129,8 +129,8 @@ on('GET /api/admin/instance-settings', signedIn, instanceSettingsView)
  *  reason when the policy itself refuses it (shared/instanceSettings.ts). */
 on('PATCH /api/admin/instance-settings', signedIn, async ({ user, body }) => {
   if (!isInstanceSettingsPatch(body)) return refuse(400, { refusal: 'invalid' })
-  const result = await updateInstanceSettings(body, user.id, loadOidcConfig() !== null)
-  return 'refusal' in result ? refuse(409, { refusal: result.refusal }) : instanceSettingsView()
+  const refusal = await updateInstanceSettings(body, user.id, loadOidcConfig() !== null)
+  return refusal ? refuse(409, { refusal }) : instanceSettingsView()
 })
 
 /** Every workspace on the instance, for the "add to workspace" picker. */

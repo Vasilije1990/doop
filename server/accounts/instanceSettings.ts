@@ -103,26 +103,26 @@ let chain: Promise<unknown> = Promise.resolve()
 /** Apply an admin's patch: checked, written, then live. The write is awaited
  *  so a refused or failed change never shows as applied, and only the
  *  fields in the patch are written, so a concurrent save of other fields is
- *  kept whichever lands last. */
+ *  kept whichever lands last. Answers why it was refused, or null. */
 export function updateInstanceSettings(
   patch: InstanceSettingsPatch,
   updatedBy: string,
   ssoConfigured: boolean,
-): Promise<{ settings: InstanceSettings } | { refusal: InstanceSettingsRefusal }> {
+): Promise<InstanceSettingsRefusal | null> {
   const run = chain.then(async () => {
     const refusal = refusalFor(patch, {
       ssoConfigured,
       ssoAdminSignedIn: patch.ssoAutoRedirect ? await ssoAdminSignedIn() : false,
       workspaceExists: !!patch.defaultWorkspaceId && !!(await workspaces.getWorkspace(patch.defaultWorkspaceId)),
     })
-    if (refusal) return { refusal }
+    if (refusal) return refusal
     const change = { ...patch, updatedAt: Date.now(), updatedBy }
     await db
       .insert(t.instanceSettings)
       .values({ id: ROW_ID, ...current, ...change })
       .onConflictDoUpdate({ target: t.instanceSettings.id, set: change })
     current = { ...current, ...patch }
-    return { settings: getInstanceSettings() }
+    return null
   })
   chain = run.catch(() => {})
   return run
