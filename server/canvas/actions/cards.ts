@@ -1,6 +1,6 @@
 import { parseCardScope } from '../../../shared/cardScope.ts'
 import { nanoid } from 'nanoid'
-import { detached, unattended } from '../../db/writes/journal.ts'
+import { detached } from '../../db/writes/journal.ts'
 import * as persist from '../../db/persist.ts'
 import { store } from '../store.ts'
 import {
@@ -15,7 +15,7 @@ import { isAgentsTask } from '../../../shared/agentIdentity.ts'
 import { DEFAULT_ROLE_ID, normalizePipeline, roleName } from '../../../shared/agents.ts'
 import { parseRunnerPick, runnerKey } from '../../../shared/agentRunner.ts'
 import { broadcast, emitEvent, kickResident, logActivity, resolveActor } from './effects.ts'
-import { changeWork } from './tasks.ts'
+import { changeWork, untilDone } from './tasks.ts'
 import { pipelineOf, canvasRoster, stageAgent } from './routing.ts'
 
 /* ------------------------------------------------------------------ */
@@ -34,13 +34,15 @@ async function changeCard(
   canvasId: string,
   cardId: string,
   change: (card: AgentTask) => Partial<AgentTask> | undefined,
+  tried?: persist.Tried,
 ): Promise<{ card?: AgentTask; changed: boolean }> {
   let card: AgentTask | undefined
-  const [changed] = await changeWork(canvasId, { id: cardId }, ([found]) => {
+  const decide = ([found]: AgentTask[]) => {
     card = found?.queuedBy ? found : undefined
     const set = card && change(card)
     return card && set ? [{ ...card, ...set }] : []
-  })
+  }
+  const [changed] = await changeWork(canvasId, { id: cardId }, decide, tried)
   return { card: changed ?? card, changed: !!changed }
 }
 
@@ -327,13 +329,6 @@ export async function handRepoCardsToDoop(canvasId: string, connectionId: string
 
 /* ---- working on them ---- */
 
-/** `unattended` for a change of cards. `again` says that a try came before this one: it may have been stored though
- *  its answer got lost, so what it stored counts as this one's. */
-function untilDone<T>(work: (again: boolean) => Promise<T>): Promise<T> {
-  let tries = 0
-  return unattended(() => work(tries++ > 0))
-}
-
 /** Cards waiting on THIS agent's stage, claimed by it. A card at another
  *  stage is invisible here — that is what keeps a pipeline in order.
  *  `runner` (a `runnerKey`) narrows the claim to cards sent to one
@@ -345,7 +340,7 @@ export function takeQueuedCardsFor(
   runner?: string,
 ): Promise<AgentTask[]> {
   const claim = { agentName, color: colorFor(agentName), claimedAt: Date.now() }
-  return untilDone(async (again) => {
+  return untilDone(async (tried) => {
     await store.open(canvasId)
     const roster = canvasRoster(canvasId)
     const mine = (card: AgentTask) =>
@@ -353,10 +348,7 @@ export function takeQueuedCardsFor(
       stageAgent(card, roster) === agentName &&
       (payer === undefined || (card.queuedByUserId ?? '') === payer) &&
       (runner === undefined || runnerKey(card.runner) === runner)
-    const taken = (card: AgentTask) => again && card.agentName === agentName && card.claimedAt === claim.claimedAt
-    return changeWork(canvasId, 'cards', (open) =>
-      open.filter((card) => mine(card) || taken(card)).map((card) => ({ ...card, ...claim })),
-    )
+    return changeWork(canvasId, 'cards', (open) => open.filter(mine).map((card) => ({ ...card, ...claim })), tried)
   })
 }
 
@@ -367,20 +359,17 @@ const sayCompleted = (canvasId: string, card: AgentTask) =>
 /** An agent finished its stage: hand the card to the next agent in the
  *  pipeline, or complete it if that was the last one. */
 export function advanceCard(canvasId: string, cardId: string, by: Actor): Promise<AgentTask | undefined> {
-  const at = Date.now()
-  let finished: number | undefined
-  return untilDone(async (again) => {
+  return untilDone(async (tried) => {
     /* the roster names the next agent */
     await store.open(canvasId)
-    const { card, changed } = await changeCard(canvasId, cardId, (card) => {
+    const next = (card: AgentTask) => {
       /* a card stopped while its run went on stays stopped */
-      if (card.failedAt || (card.endedAt && !(again && card.endedAt === at))) return undefined
-      const stage = card.stage ?? 0
-      finished ??= stage
-      if (stage !== finished) return {}
-      if (stage + 1 >= pipelineOf(card).length) return { endedAt: at }
-      return { stage: stage + 1, agentName: '', claimedAt: undefined }
-    })
+      if (card.failedAt || card.endedAt) return undefined
+      const stage = (card.stage ?? 0) + 1
+      if (stage >= pipelineOf(card).length) return { endedAt: Date.now() }
+      return { stage, agentName: '', claimedAt: undefined }
+    }
+    const { card, changed } = await changeCard(canvasId, cardId, next, tried)
     if (!card || !changed) return card
     if (card.endedAt) sayCompleted(canvasId, card)
     else {
@@ -403,14 +392,13 @@ export async function completeCard(canvasId: string, cardId: string): Promise<Ag
  *  Failing it again before that retry changes nothing — the first reason
  *  stands, and the failure is announced once. */
 export function failCard(canvasId: string, cardId: string, reason: string): Promise<AgentTask | undefined> {
-  const at = Date.now()
-  return untilDone(async (again) => (await pauseCard(canvasId, cardId, reason, at, again)).card)
+  return untilDone(async (tried) => (await pauseCard(canvasId, cardId, reason, tried)).card)
 }
 
-async function pauseCard(canvasId: string, cardId: string, reason: string, at: number, again = false) {
-  const outcome = await changeCard(canvasId, cardId, ({ endedAt, failedAt }) =>
-    endedAt || (failedAt && !(again && failedAt === at)) ? undefined : { failedAt: at, failureReason: reason },
-  )
+async function pauseCard(canvasId: string, cardId: string, reason: string, tried?: persist.Tried) {
+  const pause = ({ endedAt, failedAt }: AgentTask) =>
+    endedAt || failedAt ? undefined : { failedAt: Date.now(), failureReason: reason }
+  const outcome = await changeCard(canvasId, cardId, pause, tried)
   const { card, changed } = outcome
   if (card && changed) detached(() => emitEvent(canvasId, { type: 'task.failed', task: card, reason }))
   return outcome
@@ -419,7 +407,7 @@ async function pauseCard(canvasId: string, cardId: string, reason: string, at: n
 /** A person stops a card, waiting or mid-run. It pauses like any failed card,
  *  so Retry starts it over. */
 export async function stopCard(canvasId: string, cardId: string, by: string): Promise<AgentTask | undefined> {
-  const { card, changed } = await pauseCard(canvasId, cardId, `Stopped by ${by}.`, Date.now())
+  const { card, changed } = await pauseCard(canvasId, cardId, `Stopped by ${by}.`)
   if (card && changed)
     logActivity(canvasId, resolveActor({ name: by, kind: 'user' }), `stopped a card: “${card.status}”`)
   return card

@@ -114,11 +114,12 @@ it('stores no task when Postgres refuses the frame it goes with', async () => {
   expect(told).toEqual([])
 })
 
+const runTransaction = db.transaction.bind(db)
+
 /** Postgres takes the next transaction, but the connection is cut before it says so. */
 function loseNextAnswer() {
-  const run = db.transaction.bind(db)
   vi.spyOn(db, 'transaction').mockImplementationOnce(async (work) => {
-    await run(work)
+    await runTransaction(work)
     throw new Error('Connection terminated unexpectedly')
   })
 }
@@ -269,8 +270,39 @@ it('does each step of a run’s card once when the answer to it got lost', async
   unsubscribe()
 })
 
+it('tells of what a person did to a card also when the answer to it got lost', async () => {
+  const said: string[] = []
+  const unsubscribe = onCanvasEvent((_canvasId, { type }) => void said.push(type))
+  const input = { title: 'A calmer hero', userId: 'ada' }
+  const send = async (what: actions.CardSubmission) => {
+    const plan = await actions.planSubmission(canvasId, 'Ada', what)
+    if (!plan || plan.action === 'existing') throw new Error('nothing to do')
+    loseNextAnswer()
+    return actions.startSubmission(canvasId, 'Ada', plan)
+  }
+  const { action, card } = (await send(input))!
+  expect(action).toBe('queue')
+  loseNextAnswer()
+  expect(await actions.stopCard(canvasId, card.id, 'Ada')).toMatchObject({ failureReason: 'Stopped by Ada.' })
+  expect(await send({ retry: card.id })).toMatchObject({ action: 'retry', card: { id: card.id } })
+  loseNextAnswer()
+  await actions.completeCard(canvasId, card.id)
+  expect(said).toEqual(['task.failed', 'task.completed'])
+  expect(await persist.readTasks(canvasId)).toMatchObject([{ id: card.id, endedAt: expect.any(Number) }])
+  unsubscribe()
+})
+
+it('keeps a claim whose answer got lost while Postgres went away', async () => {
+  const { id } = await queue('A calmer hero')
+  loseNextAnswer()
+  vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('connect ECONNREFUSED'))
+  expect(await actions.takeQueuedCardsFor(canvasId, 'Doop')).toMatchObject([{ id, agentName: 'Doop' }])
+})
+
 it('answers that a card was not queued when Postgres refuses it', async () => {
-  vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('the database is read-only'))
+  vi.spyOn(db, 'transaction').mockRejectedValueOnce(
+    Object.assign(new Error('the database is read-only'), { severity: 'ERROR' }),
+  )
   await expect(transaction(() => queue('A calmer hero'))).rejects.toThrow("Couldn't save that change")
   expect(await persist.readTasks(canvasId)).toEqual([])
   expect(told).toEqual([])

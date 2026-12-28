@@ -162,7 +162,7 @@ const agent = async (name: string, input = {}) => {
   return { status: answer.isError ? 503 : 200, body: answer as Record<string, unknown> }
 }
 const NOT_SAVED = { status: 503, body: { code: 'not_saved' } }
-const refused = () => new Error('the database is shutting down')
+const refused = () => Object.assign(new Error('the database is read-only'), { severity: 'ERROR', code: '25006' })
 /** how many commits (and other awaited writes) are on their way */
 const onTheirWay = (count: number) => vi.waitUntil(() => writeCounts().awaited === count)
 const used = async () => (await db.select().from(t.residentUsage))[0]?.used ?? 0
@@ -416,7 +416,7 @@ it('tells of a page copy though its frames cannot be read for the answer', async
   const from = home().id
   const loadPages = store.loadPages.bind(store)
   vi.spyOn(store, 'loadPages').mockImplementation(async (id, pages) => {
-    if (!pages?.includes(from)) throw new Error('the database is shutting down')
+    if (!pages?.includes(from)) throw refused()
     return loadPages(id, pages)
   })
   /* the page as a browser on an older bundle asks for it: with the HTML of every copy */

@@ -36,6 +36,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm'
+import { answered } from './guardedPool.ts'
 import { db, type Db } from './index.ts'
 import { pendingActorRevoke } from '../workspaces/accessReads.ts'
 import { fileActorOutline } from '../canvas/actor/actorBackend.ts'
@@ -891,6 +892,13 @@ export type WorkOf =
 /** What to store, given the work as it is: what changed of it, and what is new. It may be asked twice. */
 export type DecideWork = (work: AgentTask[]) => AgentTask[]
 
+/** What the last try of a change stored, and in which transaction. It may have landed though its answer got lost: the
+ *  next try asks Postgres, and then answers the same instead of deciding again. */
+export interface Tried {
+  transaction?: string
+  tasks?: AgentTask[]
+}
+
 const agentsTasks = (canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>) =>
   and(
     eq(t.tasks.canvasId, canvasId),
@@ -905,13 +913,15 @@ const openCards = (canvasId: string) =>
 
 type WorkTx = Pick<Db, 'select' | 'insert' | 'execute'>
 
-async function changeWorkIn(tx: WorkTx, canvasId: string, of: WorkOf, decide: DecideWork) {
+async function changeWorkIn(tx: WorkTx, canvasId: string, of: WorkOf, decide: DecideWork, tried: Tried) {
   const { agent, id } = of === 'cards' ? {} : of
   const line = of === 'cards' ? 'cards' : agent && `agent:${agentKeyOf(agent)}`
   /* calls come side by side: without this, two that each find nothing open would both add a task */
   if (line) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`work:${canvasId}:${line}`}))`)
   const those = id ? oneTask(canvasId, id) : agent ? agentsTasks(canvasId, agent) : openCards(canvasId)
   const work = await tx.select().from(t.tasks).where(those).orderBy(desc(t.tasks.startedAt)).for('update')
+  /* the last try held the same locks, so it is over by now (a new task has none, but keeps its id) */
+  if (tried.tasks && tried.transaction && (await landed(tx, tried.transaction))) return tried.tasks
   const changed: AgentTask[] = []
   for (const task of decide(work.map(taskFromRow))) {
     const row = storable(taskRow(canvasId, task))
@@ -919,15 +929,39 @@ async function changeWorkIn(tx: WorkTx, canvasId: string, of: WorkOf, decide: De
       .insert(t.tasks)
       .values(row)
       .onConflictDoUpdate({ target: t.tasks.id, set: row })
-      .returning()
-    if (saved) changed.push(taskFromRow(saved))
+      .returning({ ...getTableColumns(t.tasks), transaction: sql<string>`pg_current_xact_id()::text` })
+    if (!saved) continue
+    changed.push(taskFromRow(saved))
+    tried.transaction = saved.transaction
   }
+  tried.tasks = changed
   return changed
 }
 
-/** Change what an agent works on, unless the canvas is deleted. Answers what was stored. */
-export const changeWork = (canvasId: string, of: WorkOf, decide: DecideWork): Promise<AgentTask[]> =>
-  db.transaction(async (tx) => ((await holdCanvas(tx, canvasId)) ? changeWorkIn(tx, canvasId, of, decide) : []))
+async function landed(tx: WorkTx, transaction: string): Promise<boolean> {
+  const { rows } = await tx.execute(sql`select pg_xact_status(${transaction}::xid8) as status`)
+  return rows[0]?.status === 'committed'
+}
+
+/** Change tasks, unless the canvas is deleted. Answers what was stored. Without an answer it is tried once more; who
+ *  goes on trying after that hands in the same `tried` each time. */
+export async function changeWork(
+  canvasId: string,
+  of: WorkOf,
+  decide: DecideWork,
+  tried: Tried = {},
+): Promise<AgentTask[]> {
+  const change = () =>
+    db.transaction(async (tx) =>
+      (await holdCanvas(tx, canvasId)) ? changeWorkIn(tx, canvasId, of, decide, tried) : [],
+    )
+  try {
+    return await change()
+  } catch (error) {
+    if (answered(error)) throw error
+    return change()
+  }
+}
 
 /** `changeWork` as part of an operation's commit; `changed` hears what was stored. */
 export function changeWorkWith(
@@ -937,7 +971,8 @@ export function changeWorkWith(
   decide: DecideWork,
   changed: (tasks: AgentTask[]) => void,
 ) {
-  rows.inSteps(async (tx) => changed(await changeWorkIn(tx, canvasId, of, decide)))
+  const tried: Tried = {}
+  rows.inSteps(async (tx) => changed(await changeWorkIn(tx, canvasId, of, decide, tried)))
 }
 
 /** Has the agent said what it works on, or taken a card, and not finished it? */

@@ -23,10 +23,17 @@ export async function changeWork(
   canvasId: string,
   of: persist.WorkOf,
   decide: persist.DecideWork,
+  tried?: persist.Tried,
 ): Promise<AgentTask[]> {
-  const write = async () => (await persist.changeWork(canvasId, of, decide)).map((task) => ({ canvasId, task }))
+  const write = async () => (await persist.changeWork(canvasId, of, decide, tried)).map((task) => ({ canvasId, task }))
   const changed = await storeNow('tasks', write, ({ task }) => ({ type: 'task', task }))
   return changed.map(({ task }) => task)
+}
+
+/** `unattended` for work that makes one change of tasks: hands it the `tried` of that change. */
+export function untilDone<T>(work: (tried: persist.Tried) => Promise<T>): Promise<T> {
+  const tried: persist.Tried = {}
+  return unattended(() => work(tried))
 }
 
 /** `changeWork` as part of the operation that changes a frame: stored with it, and undone with it. */
@@ -39,8 +46,7 @@ function changeWorkWithCommit(
   let changed: AgentTask[] = []
   storeRow(canvasId, (rows) =>
     persist.changeWorkWith(rows, canvasId, of, decide, (tasks) => {
-      /* a commit whose answer got lost is made again, and finds nothing left to change */
-      if (tasks.length) changed = tasks
+      changed = tasks
     }),
   )
   atCommitOn(canvasId, () => () => {
@@ -96,21 +102,20 @@ export function setAgentStatus(canvasId: string, actor: Actor, status: string, o
   const now = Date.now()
   const failure = options.failed && clean ? { failedAt: now, failureReason: clean, endedAt: now } : undefined
   const next = clean ? { ...newTask(actor, clean, now), ...failure } : undefined
-  return unattended(async () => {
+  return untilDone(async (tried) => {
     agentTouch(canvasId, actor, undefined, clean || null)
     resumeUntil.delete(resumeKey(canvasId, actor))
-    const changed = await changeWork(canvasId, { agent: actor }, (tasks) => {
+    const decide = (tasks: AgentTask[]) => {
       const open = tasks.filter((task) => !task.queuedBy)
       const [latest] = open
-      /* stored by a try before this one, whose answer got lost */
-      if (next && latest?.id === next.id) return [latest]
       /* A matching inferred task is now the agent's own announcement. */
       if (latest?.status === clean) return latest.auto || failure ? [{ ...latest, auto: undefined, ...failure }] : []
       const ended = open.map((task) => ({ ...task, endedAt: now }))
       if (!next) return ended
       const runStartedAt = latest && (latest.runStartedAt ?? latest.startedAt)
       return [...ended, { ...next, ...(runStartedAt ? { runStartedAt } : {}) }]
-    })
+    }
+    const changed = await changeWork(canvasId, { agent: actor }, decide, tried)
     if (next && changed.some(({ id }) => id === next.id))
       logActivity(canvasId, actor, failure ? `stopped: ${clean}` : `is working on: ${clean}`)
   })
@@ -170,15 +175,16 @@ function progressAgent(task: AgentTask) {
 
 /** Close a progress task: done, or failed with the reason as its last word. */
 export const finishProgressTask = (canvasId: string, taskId: string, outcome: { status: string; failed?: boolean }) =>
-  unattended(async () => {
+  untilDone(async (tried) => {
     const now = Date.now()
     const { status, failed } = outcome
-    const [task] = await changeWork(canvasId, { id: taskId }, ([job]) => {
+    const close = ([job]: AgentTask[]) => {
       if (!job || job.endedAt) return []
       const ended = { ...job, status, endedAt: now }
       if (failed) return [{ ...ended, failedAt: now, failureReason: status }]
       return [job.progress ? { ...ended, progress: { ...job.progress, done: job.progress.total } } : ended]
-    })
+    }
+    const [task] = await changeWork(canvasId, { id: taskId }, close, tried)
     if (!task) return
     agentTouch(canvasId, progressAgent(task), undefined, null)
     logActivity(canvasId, resolveActor({ ...progressAgent(task), kind: 'agent' }), status)
@@ -271,16 +277,18 @@ export function endAutoTask(canvasId: string, actor: Actor) {
  *  agent's: another one sharing its name keeps working. A card it took pauses for a person's decision, and is
  *  never retried by itself. */
 export const endAgentTasks = (canvasId: string, agent: Agent, lastSeen?: number) =>
-  unattended(async () => {
+  untilDone(async (tried) => {
     const now = Date.now()
     const failureReason = `${agent.name} disconnected before finishing. Retry when you are ready.`
-    const closed = await changeWork(canvasId, { agent }, (open) =>
-      open
-        .filter((task) => !task.queuedBy || !task.failedAt)
-        .map((task) => {
-          if (task.queuedBy) return { ...task, failedAt: now, failureReason }
-          return isJobWorker(task.agentName) ? stalled(task, now) : { ...task, endedAt: now }
-        }),
+    const close = (task: AgentTask) => {
+      if (task.queuedBy) return { ...task, failedAt: now, failureReason }
+      return isJobWorker(task.agentName) ? stalled(task, now) : { ...task, endedAt: now }
+    }
+    const closed = await changeWork(
+      canvasId,
+      { agent },
+      (open) => open.filter((task) => !task.queuedBy || !task.failedAt).map(close),
+      tried,
     )
     const latest = closed.find((task) => !task.queuedBy)
     if (lastSeen !== undefined && agent.agentKey && latest && !latest.auto && !latest.failedAt && !latest.progress)
