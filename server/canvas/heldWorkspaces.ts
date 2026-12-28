@@ -19,6 +19,8 @@ interface HeldWorkspace extends WorkspaceFolders {
 }
 
 let reads = 0
+/** the last read before `evict` last ran */
+let swept = 0
 const held = new Map<string, HeldWorkspace>()
 
 /** Undefined while no canvas of the workspace is open. */
@@ -47,6 +49,8 @@ export const workspacesInUse = {
   },
   evict() {
     const open = new Set([...store.canvases.values()].map((canvas) => canvas.workspaceId))
-    for (const workspaceId of held.keys()) if (!open.has(workspaceId)) held.delete(workspaceId)
+    /* one read since the last time stays: a canvas may be on its way into it (`moveCanvasWorkspace`) */
+    for (const [workspaceId, { nth }] of held) if (nth <= swept && !open.has(workspaceId)) held.delete(workspaceId)
+    swept = reads
   },
 }

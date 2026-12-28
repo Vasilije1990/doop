@@ -13,7 +13,7 @@ vi.mock('../server/workspaces/workspaces.ts', () => ({
   readFrameStatuses: () => new Promise<FrameStatus[]>((resolve) => reads.push(resolve)),
 }))
 
-const { heldWorkspace, holdWorkspace } = await import('../server/canvas/heldWorkspaces.ts')
+const { heldWorkspace, holdWorkspace, workspacesInUse } = await import('../server/canvas/heldWorkspaces.ts')
 
 const named = (name: string) => DEFAULT_FRAME_STATUSES.map((status) => ({ ...status, name }))
 
@@ -28,4 +28,14 @@ it('keeps what was read last, whichever read is answered last', async () => {
   reads[0]!(named('Old'))
   await slow
   expect(heldWorkspace('ws-1')?.frameStatuses).toEqual(named('New'))
+})
+
+it('keeps a workspace that was just read for a canvas on its way into it, and lets it go later', async () => {
+  const read = holdWorkspace('ws-2')
+  reads.at(-1)!(named('Ours'))
+  await read
+  workspacesInUse.evict()
+  expect(heldWorkspace('ws-2')?.frameStatuses).toEqual(named('Ours'))
+  workspacesInUse.evict()
+  expect(heldWorkspace('ws-2')).toBeUndefined()
 })
