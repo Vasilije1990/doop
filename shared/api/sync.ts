@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { anyText } from './fields.ts'
 import { json, type RouteTable } from './route.ts'
 
-/* Design sync: an app's live screens as frames (server/ingest.ts). Its keys are for the canvas's
+/* Design sync: an app's live screens as frames (server/imports/ingest.ts). Its keys are for the canvas's
    owner and invited members: one is a standing credential to write to it. */
 
 /** A write-only design-sync key: apps embed its secret in the doop-sync

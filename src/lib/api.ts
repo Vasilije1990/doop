@@ -7,7 +7,7 @@ import { frameHtmlReady } from './pages'
 import { noteOwnEdit } from './actorReads'
 import { reportFailedResponse, reportNetworkFailure, routeOf } from './apiFailures'
 import { urlOf } from './apiUrl'
-import { beginLocalEdit } from './localEdits'
+import { beginLocalEdit, dropLocalHtml } from './localEdits'
 import type { InstanceSettingsPatch } from '../../shared/instanceSettings'
 import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
@@ -36,17 +36,30 @@ import type { CanvasRole, LinkAccess } from '../../shared/canvasRole'
 import type { CommentAnchorInput } from '../../shared/comments'
 import type { DesignTokenInput, ThemeRename } from '../../shared/designTokens'
 
-import { getIdentity } from './identity'
+import { isConflict } from './history/entries'
+import { getIdentity, tabId } from './identity'
+import { isLeaving, keptAlive, untilLeaving } from './leaving'
 import { editorSession } from './editorSession'
 import { saveInOrder } from './saveOrder'
+import { takeTurn, type Turn } from './saveTurns'
 import { watchTheirSaves } from './theirSaves'
 
 /** @public for the add-ons' connections, which find their own state in it */
 export type { IntegrationsStatus } from '../../shared/api/integrations'
 
+/** What a save of a frame starts from, taken as it is made: it can wait for others, and another canvas be open by then. */
+export function madeSave(frameId: string) {
+  const state = useStore.getState()
+  const { canvas } = state
+  const madeOn = canvas?.frames.find(({ id }) => id === frameId)?.updatedAt
+  return { canvas, ready: frameHtmlReady(state, frameId), overtaken: watchTheirSaves(frameId, madeOn) }
+}
+/** `turn`: the place it already has among the frame's saves */
+type MadeSave = ReturnType<typeof madeSave> & { turn?: Turn }
+
 function actor() {
   const { clientId, name } = getIdentity()
-  return { clientId, name, kind: 'user' as const }
+  return { clientId, tab: tabId, name, kind: 'user' as const }
 }
 
 export class ApiError extends Error {
@@ -161,7 +174,7 @@ async function patchFrame(id: string, body: RouteBody<'PATCH /api/frames/:id'>):
 export async function reportedFetch(url: string, init: RequestInit, route?: string): Promise<Response> {
   let res: Response
   try {
-    res = await fetch(url, init)
+    res = await fetch(url, { ...init, ...keptAlive(init.body) })
   } catch (error) {
     reportNetworkFailure(init.method, route ?? routeOf(url), error)
     throw error
@@ -181,7 +194,7 @@ function retryAfterOf(res: Response): number | undefined {
 const RETRY = { underRequestId: 3, whileBusy: 5, maxWaitS: 10 }
 
 /** Send a write again, after `Retry-After`, while the server answers it with a 503 it may be sent again after, and
- *  nothing newer has taken its place (`stands`). */
+ *  nothing newer has taken its place (`stands`). A page that is left sends it at once. */
 async function sendAgain<T>(
   send: () => Promise<T>,
   tries: number,
@@ -194,7 +207,7 @@ async function sendAgain<T>(
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 503 && may(error)) || attempt >= tries) throw error
       const waitS = Math.min(RETRY.maxWaitS, error.retryAfterS ?? 1)
-      await new Promise((resolve) => setTimeout(resolve, waitS * 1000))
+      await untilLeaving(new Promise((resolve) => setTimeout(resolve, waitS * 1000)))
       if (!stands()) throw error
     }
   }
@@ -204,7 +217,7 @@ async function sendAgain<T>(
  *  meanwhile is answered as committed, never written twice, so a caller hears no failure for an edit that landed. */
 const sendUnderRequestId = <T>(send: () => Promise<T>) => sendAgain(send, RETRY.underRequestId, () => true)
 
-/** A write the server had no time for (`RetryLaterError`, server/retryLater.ts). The `Retry-After` is what says that
+/** A write the server had no time for (`RetryLaterError`, server/lib/retryLater.ts). The `Retry-After` is what says that
  *  nothing was written: a 503 without one may come from a proxy, after the write landed. */
 const sendWhileBusy = <T>(send: () => Promise<T>, stands?: () => boolean) =>
   sendAgain(send, RETRY.whileBusy, ({ retryAfterS }) => retryAfterS !== undefined, stands)
@@ -410,44 +423,57 @@ export const api = {
     }
     return sendWhileBusy(() => call('POST /api/canvases/:id/frames', { id, body }))
   },
-  updateFrame: async (frameId: string, patch: Partial<Frame>, expectedUpdatedAt?: number, after?: Promise<void>) => {
+  updateFrame: async (
+    frameId: string,
+    patch: Partial<Frame>,
+    expectedUpdatedAt?: number,
+    after?: Promise<void>,
+    made: MadeSave = madeSave(frameId),
+  ) => {
     /* HTML made from a frame whose page this browser has not read (or holds
        stale) would save a blank or old design over the real one */
-    if (patch.html !== undefined && !frameHtmlReady(useStore.getState(), frameId))
+    if (patch.html !== undefined && !made.ready) {
+      /* the frame is only read again once it holds no edit that is still to be saved */
+      dropLocalHtml(frameId)
       throw new Error('This page is still loading; try again in a moment.')
+    }
     const finish = ['html', 'width', 'height'].some((key) => key in patch) ? beginFrameSave(frameId) : () => {}
     /* no read from the canvas's actor is laid over this frame until the edit's answer is in */
     const settled = beginLocalEdit(frameId)
     /* only ever a frame's source leaves this browser: on a canvas on an actor the edit
        is stored as sent, with no server pass to take composed blocks out again */
     const sent = patch.html === undefined ? patch : { ...patch, html: frameSource(patch.html) }
+    const turn = made.turn ?? (patch.html === undefined ? undefined : takeTurn(frameId, true))
+    const versions: number[] = []
     try {
       /* canvas-actors: on a canvas on an actor the edit goes straight there;
          if that fails, the app API below saves it the usual way */
       /* `requestId`: an edit sent to the actor whose answer was lost; on a canvas the actor
          writes, the server hands it to the actor under that id, which answers one it already
          committed as committed rather than writing it twice */
-      const save = (fields: Partial<Frame>, against = expectedUpdatedAt, requestId?: string) =>
+      const save = (fields: Partial<Frame>, against: number | undefined, requestId?: string) =>
         patchFrame(frameId, {
           ...fields,
           expectedUpdatedAt: against,
           actor: actor(),
           ...(requestId ? { requestId } : {}),
         })
-      /* A queued Inspector edit belongs to the canvas where it was typed.
-         Capture its source and destination before waiting for the prior write. */
-      const canvas = useStore.getState().canvas
+      const { canvas, overtaken } = made
       if (after) await after
-      if (canvas?.frameStore === 'actor' && actorTakes(sent)) {
+      if (turn?.ready) await turn.ready
+      const against = () => expectedUpdatedAt ?? overtaken()
+      /* a page that is left opens no socket any more, and its requests outlive it */
+      if (canvas?.frameStore === 'actor' && actorTakes(sent) && !isLeaving()) {
         const edited = await editOnActor(
           canvas.id,
           frameId,
           sent,
-          (error, requestId) => {
+          (error, requestId, ifUpdatedAt) => {
             console.warn('[canvas actors] direct edit failed; saving through the app', error)
-            return sendUnderRequestId(() => save(sent, expectedUpdatedAt, requestId))
+            return sendUnderRequestId(() => save(sent, ifUpdatedAt, requestId))
           },
-          expectedUpdatedAt,
+          /* a frame moves or gets its name whatever others have changed in it since */
+          sent.html === undefined ? () => expectedUpdatedAt : against,
         ).catch((error: unknown) => {
           /* refused as the app API refuses a save the frame moved past: the same 409, with
              the frame as it stands (left out when the actor could not read it whole), so every
@@ -460,6 +486,8 @@ export const api = {
         })
         /* on a canvas whose frames this browser reads from the actor, the HTML it holds is this */
         noteOwnEdit(edited)
+        versions.push(edited.updatedAt)
+        turn?.done('saved')
         if (edited.html !== undefined) return edited as Frame
         /* the actor could not read the frame back: the HTML this browser sent, else the copy
            it holds, else none (the frame stays unloaded); never an empty document. The room
@@ -467,16 +495,39 @@ export const api = {
         const html = sent.html ?? useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.html
         return (html === undefined ? edited : { ...edited, html }) as Frame
       }
-      const madeOn = useStore.getState().canvas?.frames.find((frame) => frame.id === frameId)?.updatedAt
-      const overtaken = watchTheirSaves(frameId, madeOn)
-      return await saveInOrder<Partial<Frame>, Frame>(frameId, sent, expectedUpdatedAt, sendWhileBusy, (fields) =>
-        save(fields, expectedUpdatedAt ?? overtaken()),
+      const saved = await saveInOrder<Partial<Frame>, Frame>(
+        frameId,
+        sent,
+        expectedUpdatedAt,
+        sendWhileBusy,
+        (fields) => save(fields, against()),
       )
+      versions.push(saved.updatedAt)
+      turn?.done('saved')
+      return saved
+    } catch (error) {
+      if (!isConflict(error)) turn?.done('failed')
+      throw error
     } finally {
+      turn?.done()
       finish()
-      settled()
+      settled(...versions)
     }
   },
+  /** One element of a frame, by its `data-doop-id`: `html` in place of what it says, with `was` only while it says that.
+   *  `at` is where it gets the id, in the frame as it was read at `version`, while nothing carries it there yet. */
+  saveElement: (
+    frameId: string,
+    elementId: string,
+    save: Omit<RouteBody<'PATCH /api/frames/:id/elements/:elementId'>, 'actor'>,
+  ) =>
+    sendWhileBusy(() =>
+      call('PATCH /api/frames/:id/elements/:elementId', {
+        id: frameId,
+        elementId,
+        body: { ...save, actor: actor() },
+      }),
+    ),
   components: (canvasId: string) => call('GET /api/canvases/:id/components', { id: canvasId }),
   componentPreview: (canvasId: string, componentId: string) =>
     call('GET /api/canvases/:id/components/:componentId/preview', {

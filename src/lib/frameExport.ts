@@ -424,7 +424,7 @@ export interface PrintPdfOptions {
   profile?: string
 }
 
-/** Frames of one canvas as one print-ready CMYK PDF/X (server/printExport.ts). */
+/** Frames of one canvas as one print-ready CMYK PDF/X (server/render/printExport.ts). */
 function framesPrintPdfUrl(canvasId: string, frames: readonly Frame[], options: PrintPdfOptions): string {
   const { bleedMm: bleed, cropMarks, pdfx, profile } = options
   return urlOf('GET /api/canvases/:id/export-print.pdf', {

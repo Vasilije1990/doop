@@ -71,9 +71,10 @@ export const readBy = <Schema extends z.ZodType>(parse: (sent: unknown) => z.out
     return read
   }, shape)
 
-/** Which of the author's browser tabs sent the write, so the room can tell its own from anyone
- *  else's. Read by the route's gate (`userActor`); the name is the account's, never this one. */
-export const actor = orIgnored(z.object({ clientId: z.string() }).loose())
+/** Which of the author's browsers sent the write, and which page open in it (`tab`), so the room can tell
+ *  its own from anyone else's. Read by the route's gate (`userActor`); the name is the account's, never this
+ *  one. */
+export const actor = orIgnored(z.object({ clientId: z.string(), tab: z.string().optional() }).loose())
 
 /** The version (`updatedAt`) of the frame a write was made against: refused with a 409 when it
  *  has moved on since. Checked by the route's gate, before the rest of the body. */

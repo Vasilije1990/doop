@@ -3,7 +3,7 @@ import type { z } from 'zod'
 /* One definition for each `/api` route: its method and path, what it takes and what it answers.
    Both sides are derived from it. The server registers the route by its key, checks the query and
    the body against it before the handler runs, and does not compile when the handler returns
-   anything but `answer` (`routesOn`, server/apiRoute.ts). The browser calls it by the same key
+   anything but `answer` (`routesOn`, server/http/apiRoute.ts). The browser calls it by the same key
    and has its input and answer typed by it (`call`, src/lib/api.ts).
 
      export const memberRoutes = {
@@ -38,7 +38,7 @@ export interface RouteDefinition {
   readonly file?: number
   readonly answer: Answer<unknown>
   /** what the caller is told when the route fails unexpectedly, where the app shows it to people;
-   *  a general text without it (`INTERNAL_ERROR`, server/http.ts) */
+   *  a general text without it (`INTERNAL_ERROR`, server/http/http.ts) */
   readonly failure?: string
 }
 export type RouteTable = Record<RouteKey, RouteDefinition>

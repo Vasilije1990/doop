@@ -11,12 +11,12 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   capture: vi.fn(),
 }))
-vi.mock('../server/onboardingProfiles.ts', () => ({
+vi.mock('../server/accounts/onboardingProfiles.ts', () => ({
   getOnboardingProfile: mocks.get,
   saveOnboardingProfile: mocks.save,
 }))
-vi.mock('../server/analytics.ts', () => ({ capture: mocks.capture }))
-import { onboardingRouter } from '../server/onboarding.ts'
+vi.mock('../server/ops/analytics.ts', () => ({ capture: mocks.capture }))
+import { onboardingRouter } from '../server/accounts/routes/onboarding.ts'
 
 describe('the answers', () => {
   const read = (sent: unknown) => onboardingAnswers.safeParse(sent).data

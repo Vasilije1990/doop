@@ -3,7 +3,7 @@ import { worded } from './fields.ts'
 import { json, type RouteTable } from './route.ts'
 
 /* The iOS app's Live Activities: the push tokens this server updates a canvas's activity with
-   (server/liveActivities.ts). Where it cannot send pushes, a token is refused with a 503. */
+   (server/integrations/liveActivities.ts). Where it cannot send pushes, a token is refused with a 503. */
 
 /** An APNs token, and the APNs server it is for. */
 const pushToken = z.object({

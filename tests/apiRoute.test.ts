@@ -4,12 +4,12 @@ import express from 'express'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import Stripe from 'stripe'
-import { SENT, anyone, refuse, routesOn, type Gate } from '../server/apiRoute.ts'
-import { INTERNAL_ERROR, routeErrorAnswer } from '../server/http.ts'
-import { InputError } from '../server/inputError.ts'
+import { SENT, anyone, refuse, routesOn, type Gate } from '../server/http/apiRoute.ts'
+import { INTERNAL_ERROR, routeErrorAnswer } from '../server/http/http.ts'
+import { InputError } from '../server/http/inputError.ts'
 import { MAX_AVATAR_BYTES } from '../shared/avatar.ts'
 
-/* What a route defined in shared/api does with a request (server/apiRoute.ts), on an app with a few
+/* What a route defined in shared/api does with a request (server/http/apiRoute.ts), on an app with a few
    of the real definitions and handlers of our own. */
 
 let server: Server

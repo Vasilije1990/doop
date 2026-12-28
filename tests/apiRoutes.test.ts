@@ -23,7 +23,7 @@ for (const extension of extensions) await extension.mountAppRoutes?.(app)
 
 interface Registered {
   key: string
-  /** registered from its definition, by `routesOn` (server/apiRoute.ts) */
+  /** registered from its definition, by `routesOn` (server/http/apiRoute.ts) */
   defined: boolean
 }
 
@@ -52,7 +52,7 @@ const isOurs = ({ key }: Registered) => {
 const routes = routesOf(app.router as unknown as Router).filter(isOurs)
 
 /** The routes registered by hand. This list only shrinks: a new route is defined in shared/api.
- *  What is left is the agents' own API (server/agentApi.ts), with its own keys, errors and versions
+ *  What is left is the agents' own API (server/agents/routes/agentApi.ts), with its own keys, errors and versions
  *  in headers, and a frame's HTML as the body both ways. */
 const BY_HAND: string[] = [
   'POST /api/v1/canvases/:id/frames',

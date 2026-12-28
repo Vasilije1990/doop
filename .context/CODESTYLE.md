@@ -72,6 +72,12 @@ When only a type is needed, use `import type`.
 - `server/` imports nothing from `src/`, and only `import type` from `actors/`; it calls the actor through
   `generated/actors`.
 
+Inside `server/`, every file is in the folder of its area ([what each is for](../docs/architecture/README.md#where-to-change-the-server)),
+its HTTP routes in the area's `routes/`. `boundaries/server-areas` keeps `server/` itself to the files that start the
+server, and lets an area import only those before it in `scripts/lint-server-areas.mjs`; `import type` goes any way.
+When a lower area needs a higher one, pass the function in or connect the two in `server/wiring.ts`. `POINTING_UP`
+in that file lists the imports that were the wrong way round already: take entries out, never add one.
+
 The types of what goes to and from the actor stay in `actors/actor.ts`, beside the operations that take and answer
 them, because the runtime's client generator takes them from the actor's own file only.
 
@@ -97,7 +103,7 @@ whenever the value is new. The camera is kept out of it: `viewport` is in its ow
 5. A closed menu or popover reads the store only inside its open content (`ElementContextMenu`,
    `FrameContextMenu`).
 6. A module-level cache of frame HTML or parsed trees is bounded and drops what the canvas no longer shows
-   (`shownDocuments` in `src/lib/frameBridge.ts`).
+   (the layer trees in `src/lib/layers.ts`).
 
 A fix guards against coming back with a render-count test: `tests/renderCounts.ts` counts a component's renders
 during a gesture, and the test asserts it stays still.

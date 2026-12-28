@@ -14,7 +14,7 @@ import type { Frame } from '../types.ts'
 import { actor, anyNumber, anyText, orDefault, orIgnored, readByWrite } from './fields.ts'
 import { json, type RouteTable } from './route.ts'
 
-/* A component's props and its code: also the input of the agents' tools (server/componentTools.ts),
+/* A component's props and its code: also the input of the agents' tools (server/agents/componentTools.ts),
    which is who the descriptions are for. */
 
 export const propSchema = z.object({
@@ -54,7 +54,7 @@ type Wire = WireComponentDef & { history?: undefined }
 type Wired<Result extends { component: ComponentDef }> = Omit<Result, 'component'> & { component: Wire }
 
 /** What the server says about a component beyond the definition itself; agents are told more of it
- *  (`componentDetail`, server/componentActions.ts). */
+ *  (`componentDetail`, server/canvas/components/componentActions.ts). */
 interface ComponentInfo {
   id: string
   name: string

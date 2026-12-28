@@ -4,7 +4,7 @@ import type { RouteAnswer } from '../../shared/api'
 import type { CanvasRole } from '../../shared/canvasRole'
 import type { Frame } from '../../shared/types'
 import { urlOf } from './apiUrl'
-import { getIdentity } from './identity'
+import { getIdentity, tabId } from './identity'
 
 /**
  * canvas-actors: on a canvas whose frames live in its actor (one made by
@@ -59,24 +59,32 @@ class EditUnanswered extends Error {
  *  app API) with that request id, in the same turn, so a later edit can never
  *  land before it and be overwritten. A conflict is no failure to fall back
  *  from: it rejects with `EditConflict`. The frame resolved with lacks its HTML
- *  only when the actor could not read it back. */
+ *  only when the actor could not read it back.
+ *
+ *  `against` says which version of the frame it is only made on, if any. It is
+ *  asked as the edit goes out, which can be long after it was made, and once:
+ *  under its id it has to stay the same edit. */
 export function editOnActor(
   canvasId: string,
   frameId: string,
   patch: ActorEditPatch,
-  fallback: (error: unknown, requestId: string) => Promise<Frame>,
-  expectedUpdatedAt?: number,
+  fallback: (error: unknown, requestId: string, ifUpdatedAt?: number) => Promise<Frame>,
+  against: () => number | undefined,
 ): Promise<Edited> {
   const requestId = crypto.randomUUID()
   noteOwnRequest(requestId)
-  const attempt = () => send(canvasId, frameId, patch, requestId, expectedUpdatedAt)
+  let sent: { ifUpdatedAt?: number } | undefined
+  const version = () => (sent ??= { ifUpdatedAt: against() }).ifUpdatedAt
+  const attempt = () => send(canvasId, frameId, patch, requestId, version)
   const previous = queues.get(frameId) ?? Promise.resolve()
   const edit = previous
     .catch(() => {})
     .then(attempt)
     /* unanswered: once more, under the same id, on a fresh socket (the actor keeps edits by id) */
     .catch((error: unknown) => (error instanceof EditUnanswered ? attempt() : Promise.reject(error)))
-    .catch((error: unknown) => (error instanceof EditConflict ? Promise.reject(error) : fallback(error, requestId)))
+    .catch((error: unknown) =>
+      error instanceof EditConflict ? Promise.reject(error) : fallback(error, requestId, version()),
+    )
   queues.set(frameId, edit)
   void edit
     .finally(() => {
@@ -109,7 +117,7 @@ export async function openActorSocket(
   purpose: { frameId: string } | { read: '1' },
   signal: AbortSignal,
 ): Promise<{ socket: WebSocket; role: CanvasRole }> {
-  const query = { clientId: getIdentity().clientId, ...purpose }
+  const query = { clientId: getIdentity().clientId, tab: tabId, ...purpose }
   const response = await fetch(urlOf('GET /api/canvases/:id/actor', { id: canvasId, query }), { signal })
   if (!response.ok) throw new Error(`Canvas actor unavailable (${response.status})`)
   const { websocketUrl, role } = (await response.json()) as RouteAnswer<'GET /api/canvases/:id/actor'>
@@ -157,7 +165,7 @@ function send(
   frameId: string,
   patch: ActorEditPatch,
   requestId: string,
-  ifUpdatedAt?: number,
+  version: () => number | undefined,
 ): Promise<Edited> {
   const current = connect(canvasId, frameId)
   return new Promise((resolve, reject) => {
@@ -179,13 +187,7 @@ function send(
     current.socket.then(
       (socket) => {
         if (!current.pending.has(requestId)) return
-        const command: FrameCommand = {
-          type: 'edit',
-          frameId,
-          patch,
-          requestId,
-          ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
-        }
+        const command: FrameCommand = { type: 'edit', frameId, patch, requestId, ifUpdatedAt: version() }
         socket.send(JSON.stringify(command))
       },
       /* never sent: nothing to retry on the actor, the app API saves it */

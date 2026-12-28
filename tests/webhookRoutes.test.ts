@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => {
     test: vi.fn(async () => ({ ok: true, status: 200 })),
   }
 })
-vi.mock('../server/webhooks.ts', () => ({
+vi.mock('../server/integrations/webhooks.ts', () => ({
   listWebhooks: mocks.list,
   createWebhook: mocks.create,
   updateWebhook: mocks.update,
@@ -21,8 +21,8 @@ vi.mock('../server/webhooks.ts', () => ({
   rotateWebhookSecret: mocks.rotate,
   testWebhook: mocks.test,
 }))
-import { InputError } from '../server/inputError.ts'
-import { webhooksRouter } from '../server/webhookRoutes.ts'
+import { InputError } from '../server/http/inputError.ts'
+import { webhooksRouter } from '../server/integrations/routes/webhooks.ts'
 
 let server: Server
 let origin: string

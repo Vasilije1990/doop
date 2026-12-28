@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { HtmlEdit } from '../compactSave.ts'
+import { MAX_ELEMENT_SELECTOR_CHARS } from '../elementIds.ts'
 import { MAX_STACK_WRITES } from '../frameStack.ts'
 import type { Frame, FrameVersion, FrameVersionInfo } from '../types.ts'
 import { actor, anyText, finiteNumber, flag, frameVersion, orDefault, orIgnored, worded } from './fields.ts'
@@ -56,6 +57,20 @@ const framePatch = z.object({
   actor,
 })
 
+/** One text of a frame, saved by itself as someone types it. */
+const elementSave = z
+  .object({
+    /** what the element says now, its own tag included */
+    html: z.string().min(1).optional(),
+    /** what it said before, as far as the editor knows; nothing is written over anything else */
+    was: z.string().optional(),
+    /** where to give the element its id, if nothing carries it yet: its place in the HTML this editor read
+     *  at `version`, which it alone has changed since */
+    at: z.object({ selector: z.string().min(1).max(MAX_ELEMENT_SELECTOR_CHARS), version: frameVersion }).optional(),
+    actor,
+  })
+  .refine(({ html, at }) => html !== undefined || !!at, 'html: required')
+
 export const frameRoutes = {
   'POST /api/canvases/:id/frames': { body: newFrame, answer: json<Frame>() },
   /** several frames' stacking order at once, all of them or none */
@@ -76,6 +91,9 @@ export const frameRoutes = {
     body: framePatch,
     answer: json<Frame | (Omit<Frame, 'html'> & { htmlEdit: HtmlEdit })>(),
   },
+  /** the element that carries this `data-doop-id`, and nothing around it (shared/elementEdit.ts). A 409 when it is
+   *  gone or says something else than `was`, or when the frame has changed since `at` */
+  'PATCH /api/frames/:id/elements/:elementId': { body: elementSave, answer: json<Omit<Frame, 'html'>>() },
   /** a frame's status: `statusId` names one of its canvas's (shared/frameStatuses.ts), `status`
    *  is what clients from before there were several send */
   'PUT /api/frames/:id/approval': {

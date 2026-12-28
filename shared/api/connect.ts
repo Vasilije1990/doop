@@ -6,7 +6,7 @@ import { json, nothing, type RouteTable } from './route.ts'
 
 /* Letting a program into the account, from the page it opened in the browser: the doop CLI
    (shared/cliConnect.ts), a code editor (shared/editorConnect.ts), or an agent over MCP
-   (server/mcpOAuth.ts). The programs themselves call routes outside /api. */
+   (server/accounts/mcpOAuth.ts). The programs themselves call routes outside /api. */
 
 /** The code a terminal shows and a person types. Several wrong ones in a row are refused with a 429. */
 const typedCode = z.object({ user_code: orIgnored(z.string()) })

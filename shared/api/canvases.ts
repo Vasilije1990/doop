@@ -124,6 +124,7 @@ export const canvasRoutes = {
   'GET /api/canvases/:id/actor': {
     query: z.object({
       clientId: orIgnored(z.string()),
+      tab: orIgnored(z.string()),
       frameId: orIgnored(z.string()),
       read: orIgnored(z.literal('1')),
     }),
