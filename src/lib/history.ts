@@ -12,6 +12,7 @@ import { api } from './api'
 import { relinkCopies } from './copiedFrames'
 import { settleFrames } from './frameBridge'
 import { useStore } from './store'
+import { noteEditFailed, tellEditFailed } from './tellEditFailed'
 import { frameHtmlReady } from './pages'
 import { endOpenTextEdit } from './textToolTarget'
 import { loadFramePages } from './ws'
@@ -428,7 +429,7 @@ function submitDeletes(entry: Extract<Entry, { type: 'group' | 'transfer' }>, fr
         entry.entries = entry.entries.filter((e) => e.type !== 'delete' || e.frameId !== frame.id)
         if (!entry.entries.length) dropEntry(entry)
       },
-      failure: () => t('inspector.deleteFailed'),
+      failure: { what: t('inspector.deleteFailed'), says: t('inspector.deleteFailed'), frameId: frame.id },
     })
   }
 }
@@ -501,7 +502,7 @@ async function cameBackEarlier(earlier: Recreation[]) {
     await loadFramePages(live().map(({ frame }) => frame.id))
   } catch (error) {
     console.error('Reading the frames to link failed', error)
-    if (!session.disposed) useStore.getState().pushNotice(t('inspector.saveFailed'))
+    if (!session.disposed) tellEditFailed(t('inspector.saveFailed'), { error, says: t('inspector.saveFailed') })
   }
   return live()
 }
@@ -560,6 +561,7 @@ async function step(direction: Direction) {
     }
   } catch (err) {
     if (session.disposed) return
+    const what = direction === 'undo' ? 'Couldn’t undo' : 'Couldn’t redo'
     /* a page change that did not land, or a frame that was not made again, stays on its stack for another try */
     const retry =
       err instanceof PrerequisiteFailed
@@ -575,8 +577,8 @@ async function step(direction: Direction) {
       const from = direction === 'undo' ? history.undo : history.redo
       from.push(retry.remaining)
       if (retry.applied) (direction === 'undo' ? history.redo : history.undo).push(retry.applied)
-      useStore.getState().pushNotice(retry.message)
-    }
+      tellEditFailed(what, { error: err, says: retry.message })
+    } else noteEditFailed(what, { error: err })
     /* the frame is gone or the canvas moved on — drop the entry */
     console.error(`${direction} failed`, err)
   } finally {

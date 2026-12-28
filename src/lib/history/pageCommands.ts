@@ -4,6 +4,7 @@ import type { ClientCanvas, CanvasGuide, CanvasPageInfo } from '../../../shared/
 import { api } from '../api'
 import { editorSession } from '../editorSession'
 import { useStore } from '../store'
+import { tellEditFailed } from '../tellEditFailed'
 import type { Command, Direction } from './entries'
 
 /** The guides on `canvas` that a page list of `next` would remove with
@@ -64,11 +65,11 @@ async function restoreBackgrounds(canvasId: string, remembered: CanvasPageInfo[]
     if (page && pageBackground(page) === background) current.setPageBackgroundLocal(id, null)
   }
   const reason = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason
-  current.pushNotice(
-    `${failed.length === 1 ? 'A page’s background' : `${failed.length} pages’ backgrounds`} could not be put back: ${
-      reason instanceof Error ? reason.message : 'request failed'
-    }`,
-  )
+  const what = `${failed.length === 1 ? 'A page’s background' : `${failed.length} pages’ backgrounds`} could not be put back`
+  tellEditFailed(what, {
+    error: reason,
+    says: `${what}: ${reason instanceof Error ? reason.message : 'request failed'}`,
+  })
 }
 
 /* Put back the remembered guides of pages that just came back, those not
@@ -88,11 +89,11 @@ async function restoreGuides(canvasId: string, guides: CanvasGuide[], restored: 
   const s = useStore.getState()
   if (session.disposed || !failed.length || s.canvas?.id !== canvasId) return
   const reason = failed[0]!.reason
-  s.pushNotice(
-    `${failed.length === 1 ? 'A guide' : `${failed.length} guides`} could not be put back: ${
-      reason instanceof Error ? reason.message : 'the save failed.'
-    }`,
-  )
+  const what = `${failed.length === 1 ? 'A guide' : `${failed.length} guides`} could not be put back`
+  tellEditFailed(what, {
+    error: reason,
+    says: `${what}: ${reason instanceof Error ? reason.message : 'the save failed.'}`,
+  })
 }
 
 export async function applyPages(e: Command<'pages'>, direction: Direction) {

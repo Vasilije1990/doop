@@ -17,7 +17,7 @@ import type { PropertyPosition } from '../../shared/propertyPath'
 import { propertyTemplate, type PropertyTemplate, isStoredPart, type StoredPart } from '../../shared/propertyTemplate'
 import { propertyTree } from '../../shared/propertyTree'
 import type { Frame } from '../../shared/types'
-import { api, errorMessage } from './api'
+import { api } from './api'
 import { trackComponentInteraction } from './componentEvents'
 import { recordCreate, recordUpdate, recordUpdates } from './history'
 import { t } from './i18n'
@@ -25,6 +25,7 @@ import { navigate } from './navigate'
 import { readDocument, rootPartKey } from './layers'
 import { isLayerLocked, linkedLayers, replaceLayerHtml } from './layerEdits'
 import { canEditOpenCanvas, useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 import { actorHtmlCurrent, noteRoomHtml } from './actorReads'
 import { whenFrameSaved } from './frameSaves'
 import { frameHtmlReady } from './pages'
@@ -274,8 +275,8 @@ export function templateValue(def: WireComponentDef, prop: string): string {
   return ''
 }
 
-function notifyFailure(error: unknown, fallback: string) {
-  useStore.getState().pushNotice(error instanceof Error && error.message ? error.message : fallback)
+function notifyFailure(error: unknown, what: string, frameId?: string) {
+  tellEditFailed(what, { error, frameId, says: error instanceof Error && error.message ? error.message : what })
 }
 
 /** A server-side change to one frame, adopted locally as one undo step. */
@@ -287,7 +288,7 @@ function adopt(before: Frame, after: Frame) {
 /** Locked layers take no edits from here, the same as everywhere else on the stage. */
 function refuseLocked(frame: Frame, selector: string): boolean {
   if (!isLayerLocked(frame, selector)) return false
-  useStore.getState().pushNotice(t('components.locked'))
+  tellEditFailed(t('components.locked'), { frameId: frame.id })
   return true
 }
 
@@ -371,7 +372,7 @@ export function changeInstance(frame: Frame, change: InstanceChange) {
       )
         return
       if (savedByOthersSince(frame.id, frame.updatedAt) || session.htmlDrafts.getState()[frame.id]?.state === 'dirty') {
-        useStore.getState().pushNotice(t('components.changeFailed'))
+        tellEditFailed(t('components.changeFailed'), { frameId: frame.id })
         return
       }
       // Capture readiness before sending. The HTML may arrive while we wait,
@@ -381,7 +382,7 @@ export function changeInstance(frame: Frame, change: InstanceChange) {
       const held = current()
       if (!held || next.id !== frame.id || next.canvasId !== frame.canvasId || held.updatedAt > next.updatedAt) return
       if (missing.length) {
-        useStore.getState().pushNotice(t('components.changeFailed'))
+        tellEditFailed(t('components.changeFailed'), { frameId: frame.id })
         return
       }
       if (session.htmlDrafts.getState()[frame.id]?.state === 'dirty') return
@@ -398,7 +399,7 @@ export function changeInstance(frame: Frame, change: InstanceChange) {
       }
       adopt(before, next)
     } catch (error) {
-      if (current()) notifyFailure(error, t('components.changeFailed'))
+      if (current()) notifyFailure(error, t('components.changeFailed'), frame.id)
     }
   })
 }
@@ -412,11 +413,11 @@ export async function placeComponent(def: WireComponentDef) {
     if (frame) {
       const target = s.selectedElement?.frameId === frame.id ? s.selectedElement.selector : undefined
       if (target && linkedLayers(frame, [target]) === 'internal') {
-        s.pushNotice(t('components.detachFirst'))
+        tellEditFailed(t('components.detachFirst'), { frameId: frame.id })
         return
       }
       if (frame.locked || (target && isLayerLocked(frame, target))) {
-        s.pushNotice(t('components.locked'))
+        tellEditFailed(t('components.locked'), { frameId: frame.id })
         return
       }
       const { frame: next } = target
@@ -439,7 +440,7 @@ export async function placeComponent(def: WireComponentDef) {
     recordCreate(created)
     useStore.getState().select(created.id)
   } catch (error) {
-    notifyFailure(error, t('components.placeFailed'))
+    notifyFailure(error, t('components.placeFailed'), frame?.id)
   }
 }
 
@@ -483,14 +484,14 @@ export async function dropLibraryComponent(drag: LibraryComponentDrag, client: C
   if (!s.canvas) return
   const canvasId = s.canvas.id
   if (frameAtPoint(s.canvas, s.activePageId ?? null, clientToWorld(client.x, client.y))?.locked) {
-    s.pushNotice(t('components.locked'))
+    tellEditFailed(t('components.locked'))
     return
   }
   let def: WireComponentDef
   try {
     def = await api.importComponent(canvasId, drag.libraryCanvasId, drag.componentId)
   } catch (error) {
-    s.pushNotice(errorMessage(error, t('components.importFailed')))
+    tellEditFailed(t('components.importFailed'), { error })
     return
   }
   /* the person may have left for another canvas while the library answered */
@@ -511,7 +512,7 @@ export async function dropComponent(componentId: string, client: ClientPoint) {
   try {
     if (frame) {
       if (frame.locked) {
-        s.pushNotice(t('components.locked'))
+        tellEditFailed(t('components.locked'), { frameId: frame.id })
         return
       }
       const { frame: next } = await api.insertInstance(frame.id, { component: def.id })
@@ -532,7 +533,7 @@ export async function dropComponent(componentId: string, client: ClientPoint) {
     recordCreate(created)
     useStore.getState().select(created.id)
   } catch (error) {
-    notifyFailure(error, t('components.placeFailed'))
+    notifyFailure(error, t('components.placeFailed'), frame?.id)
   }
 }
 
@@ -600,7 +601,7 @@ export function goToMain(def: WireComponentDef) {
   }
   const frame = def.mainFrameId ? s.canvas?.frames.find((candidate) => candidate.id === def.mainFrameId) : undefined
   if (!frame) {
-    s.pushNotice(t('components.mainGone', { name: def.name }))
+    tellEditFailed(t('components.mainGone', { name: def.name }))
     return
   }
   if (frame.pageId) s.setActivePage(frame.pageId)

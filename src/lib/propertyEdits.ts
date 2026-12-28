@@ -20,6 +20,7 @@ import { hasLocalEdit } from './localEdits'
 import { frameHtmlReady } from './pages'
 import { loadFramePages } from './ws'
 import { canEditOpenCanvas, useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 
 type SetProperty = Extract<PropertyCommand, { type: 'set-component-property' }>
 type EditOverrides = Extract<PropertyCommand, { type: 'edit-component-overrides' }>
@@ -439,7 +440,7 @@ function saveFields(items: Pending[]) {
     } catch (error) {
       if (session.disposed) return
       mark(transient(error) ? 'retry' : 'conflict')
-      useStore.getState().pushNotice(t('components.changeFailed'))
+      tellEditFailed(t('components.changeFailed'), { error, frameId, says: t('components.changeFailed') })
     }
   })
 }
@@ -490,8 +491,9 @@ export function saveInstanceChange(
       const changed = await send(command, instanceId, current, part)
       if (changed && current())
         push({ type: 'property', canvasId, frameId, instanceId, part, targetRequestId: command.requestId })
-    } catch {
-      if (current()) useStore.getState().pushNotice(t('components.changeFailed'))
+    } catch (error) {
+      if (current())
+        tellEditFailed(t('components.changeFailed'), { error, frameId, says: t('components.changeFailed') })
     }
   })
 }
@@ -515,7 +517,7 @@ export async function reverseProperty(entry: Command<'property'>): Promise<Comma
     } catch (error) {
       if (!current()) return
       if (transient(error)) throw new Error(t('components.changeFailed'), { cause: error })
-      useStore.getState().pushNotice(t('components.propertyChanged'))
+      tellEditFailed(t('components.propertyChanged'), { error, frameId, says: t('components.propertyChanged') })
     }
   })
   return applied

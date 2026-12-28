@@ -1,10 +1,11 @@
 import { beginMutation } from './editorMutation'
 import { editorSession } from './editorSession'
 import type { Frame } from '../../shared/types'
-import { api, ApiError, errorMessage } from './api'
+import { api, ApiError } from './api'
 import { dropFrameUpdate, recordUpdate, recordUpdates, trackSave, type FrameUpdate } from './history'
 import { t } from './i18n'
 import { useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 import { watchFrameFlags } from './theirSaves'
 
 /** Ordinary edits keep their optimistic value on failure. A late rollback of
@@ -16,7 +17,7 @@ function persist(changes: FrameUpdate[]) {
     /* A straight frame stores no rotation. JSON would drop an undefined field. */
     const patch = 'rotation' in after && after.rotation === undefined ? { ...after, rotation: 0 } : after
     mutation.submit(api.updateFrame(frameId, patch), {
-      failure: (error) => errorMessage(error, t('inspector.saveFailed')),
+      failure: { what: t('inspector.saveFailed'), frameId },
     })
   }
 }
@@ -127,7 +128,7 @@ export function commitFrameFlag(
       if (pendingFlags.get(id) !== queue) return
       if (!queue.writes.length) pendingFlags.delete(id)
       if (!active || !current || newer || current[key] !== latest.value) return
-      if (write === latest && result === 'failed') state.pushNotice(errorMessage(error, failure(frame)))
+      if (write === latest && result === 'failed') tellEditFailed(failure(frame), { error, frameId: frame.id })
       if (!queue.writes.length && latest.value !== queue.confirmed) {
         state.patchFrameLocal(frame.id, { [key]: queue.confirmed })
       }

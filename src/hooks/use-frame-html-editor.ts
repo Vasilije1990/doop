@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore as useDraftStore } from 'zustand'
 import type { Frame } from '../../shared/types'
-import { api, errorMessage } from '../lib/api'
+import { api } from '../lib/api'
 import { editorSession, type EditorSession } from '../lib/editorSession'
 import { beginFrameSave } from '../lib/frameSaves'
 import { recordUpdate, trackSave } from '../lib/history'
 import { t } from '../lib/i18n'
 import { frameHtmlReady } from '../lib/pages'
 import { useStore } from '../lib/store'
+import { tellEditFailed } from '../lib/tellEditFailed'
 
 /* Rewriting the textarea for a large frame can cost 25ms per streamed chunk. */
 const HTML_PULL_MS = 250
@@ -37,7 +38,7 @@ function submit(session: EditorSession, id: string, change: { html: string; stat
       }, 1500)
     } catch (err) {
       if (htmlDrafts.getState()[id] === change) {
-        useStore.getState().pushNotice(errorMessage(err, t('inspector.saveFailed')))
+        tellEditFailed(t('inspector.saveFailed'), { error: err, frameId: id })
       }
     } finally {
       finish()

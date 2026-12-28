@@ -18,7 +18,8 @@ import { restackMany, roomAt, stackOf } from '../../shared/frameStack'
 import { canEditOpenCanvas, pickedSelectors, useStore } from './store'
 import { t } from './i18n'
 import { commitFrameEdit, commitFrameFlag } from './frameMutations'
-import { api, errorMessage } from './api'
+import { api } from './api'
+import { tellEditFailed } from './tellEditFailed'
 import { formatElementText, nudgeElements, requestFrame } from './frameBridge'
 import { isCanvasElementHtml } from '../../shared/canvasPreview'
 import { copyFrames, duplicateFrames } from './frameClipboard'
@@ -112,7 +113,7 @@ export function renameFrame(frameId: string, value: string, { record = true }: {
       if (s.canvas.frames.find((f) => f.id === frame.id)?.name === name) {
         s.patchFrameLocal(frame.id, { name: frame.name })
       }
-      s.pushNotice(errorMessage(err, t('panels.layersRenameFailed', { name: frame.name })))
+      tellEditFailed(t('panels.layersRenameFailed', { name: frame.name }), { error: err, frameId })
     }
   })
 }
@@ -126,7 +127,7 @@ export function renameLayer(frameId: string, selector: string, value: string) {
     // A positional selector can now name a different sibling. Fail closed
     // when anything except another rename changed while this edit waited.
     if (htmlWithoutLayerNames(frame.html) !== expected) {
-      useStore.getState().pushNotice(t('panels.layersRenameChanged'))
+      tellEditFailed(t('panels.layersRenameChanged'), { frameId })
       return
     }
     if (isLayerLocked(frame, selector) || linkedLayers(frame, [selector]) === 'internal') return
@@ -143,7 +144,7 @@ export function renameLayer(frameId: string, selector: string, value: string) {
       dropEntry(entry)
       const s = useStore.getState()
       if (s.canvas?.id === frame.canvasId && !session.disposed) {
-        s.pushNotice(errorMessage(err, t('panels.layersRenameFailed', { name })))
+        tellEditFailed(t('panels.layersRenameFailed', { name }), { error: err, frameId })
       }
     }
   })
@@ -356,7 +357,7 @@ export function restackFrames(frames: Frame[], ids: readonly string[], index: nu
   recordStack(canvasId, before, after)
   trackSave(
     saveStack(canvasId, before, after).catch((err: unknown) => {
-      useStore.getState().pushNotice(errorMessage(err, 'Couldn’t change the layer order'))
+      tellEditFailed('Couldn’t change the layer order', { error: err })
     }),
   )
 }
@@ -373,7 +374,7 @@ export async function stackRoom(frames: Frame[], index: number): Promise<StackRo
     await saveStack(frames[0]!.canvasId, before, renumber)
     return { z, stack: { before, after: renumber } }
   } catch (err) {
-    useStore.getState().pushNotice(errorMessage(err, 'Couldn’t change the layer order'))
+    tellEditFailed('Couldn’t change the layer order', { error: err })
     return null
   }
 }
@@ -635,7 +636,7 @@ export function copyLayerOut(pressed: Frame, selector: string, rect: WorldRect, 
     return mutation.track(
       ready.then(
         () => mutation.current() && copyLayerOut(pressed, selector, rect, into),
-        () => mutation.current() && captureLoadFailed(),
+        (error: unknown) => mutation.current() && captureLoadFailed(error),
       ),
     )
   const frames = useStore.getState().canvas?.frames ?? []
@@ -674,7 +675,7 @@ export function copyLayerOut(pressed: Frame, selector: string, rect: WorldRect, 
       })
     } catch (err) {
       if (mutation.current())
-        useStore.getState().pushNotice(errorMessage(err, 'Couldn’t copy the layer onto the canvas'))
+        tellEditFailed('Couldn’t copy the layer onto the canvas', { error: err, frameId: source.id })
       return false
     }
     const store = useStore.getState()

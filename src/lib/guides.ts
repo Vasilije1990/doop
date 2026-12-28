@@ -6,6 +6,7 @@ import { readCanvasLayout } from '../hooks/use-mobile'
 import { api } from './api'
 import { recordGuide } from './history'
 import { useStore } from './store'
+import { tellEditFailed } from './tellEditFailed'
 
 type GuideState = Pick<ReturnType<typeof useStore.getState>, 'canvas' | 'activePageId' | 'rulers' | 'uiHidden'> & {
   /** the phone breakpoint, for a component that subscribes to it; read live otherwise */
@@ -64,7 +65,8 @@ export function commitGuide(canvasId: string, before: CanvasGuide | null, after:
         if (!current()) return
         const s = useStore.getState()
         if (queue.latest === seq) s.setGuideLocal(id, queue.saved)
-        s.pushNotice(err instanceof Error ? err.message : 'Could not save the guide.')
+        const what = 'Could not save the guide.'
+        tellEditFailed(what, { error: err, says: err instanceof Error ? err.message : what })
       },
     )
     .finally(() => {
