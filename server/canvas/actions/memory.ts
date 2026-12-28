@@ -52,7 +52,7 @@ export const captureDecision = atomic(function captureDecision(
      this module. */
   afterCommit(() =>
     detached(() => {
-      import('../distill.ts').then((d) => d.onDecision(canvasId, decision.id)).catch(() => {})
+      import('../distill.ts').then((d) => d.onDecision(canvasId, decision)).catch(() => {})
     }),
   )
   return decision

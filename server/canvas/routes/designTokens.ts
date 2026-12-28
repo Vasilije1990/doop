@@ -9,7 +9,6 @@ import { captureFeature, captureTokenResults } from '../../ops/featureEvents.ts'
 import { loadCanvas, loadCanvasContent } from '../../http/middleware/canvasLoading.ts'
 import { canvas } from '../../http/middleware/gates.ts'
 import { store } from '../store.ts'
-import { messageOf } from '../../http/http.ts'
 
 const viewer = canvas('view', loadCanvas)
 const editor = canvas('edit', loadCanvas)
@@ -98,14 +97,10 @@ export function mountDesignRoutes(app: express.Express): void {
       const patched = actions.patchGuideline(canvas.id, params.name, { title, x, y }, actor)
       return patched ? { ok: true } : refuse(404, 'not found')
     }
-    try {
-      const pos = x !== undefined && y !== undefined ? { x, y } : undefined
-      const doc = actions.setGuideline(canvas.id, params.name, markdown, actor, pos, title)
-      if (doc === undefined) return refuse(404, 'not found')
-      return doc ? { ok: true, doc } : { ok: true, deleted: true }
-    } catch (e) {
-      return refuse(400, messageOf(e, 'invalid doc'))
-    }
+    const pos = x !== undefined && y !== undefined ? { x, y } : undefined
+    const doc = actions.setGuideline(canvas.id, params.name, markdown, actor, pos, title)
+    if (doc === undefined) return refuse(404, 'not found')
+    return doc ? { ok: true, doc } : { ok: true, deleted: true }
   })
 
   on('PUT /api/canvases/:id/decision-capture', canvas('edit', loadCanvasContent), ({ canvas, body: { enabled } }) =>

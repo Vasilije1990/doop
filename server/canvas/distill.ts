@@ -3,6 +3,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { NO_PAGES, store } from './store.ts'
 import * as actions from './actions.ts'
 import * as persist from '../db/persist.ts'
+import type { DesignDecision } from '../../shared/types.ts'
 
 /**
  * The Memory distiller: when enough undistilled design decisions pile up on a
@@ -33,21 +34,19 @@ const running = new Set<string>()
 /** A decision was captured: generalize its raw words into a short preference
  *  ("more white and blue, not so claude-esque" → "Prefer white and blue…"),
  *  then check whether enough decisions accumulated to propose a rule. */
-export function onDecision(canvasId: string, decisionId: string) {
+export function onDecision(canvasId: string, decision: DesignDecision) {
   if (!getClient() || store.getCanvas(canvasId)?.decisionCaptureEnabled === false) return
   /* the model calls take seconds: the canvas stays in memory until they are done (store.hold) */
   const release = store.hold(canvasId, NO_PAGES)
-  void summarizeDecision(canvasId, decisionId)
+  void summarizeDecision(canvasId, decision)
     .catch((err) => console.error('[distill] summarize failed', err))
     .then(() => maybeDistill(canvasId))
     .finally(release)
 }
 
-async function summarizeDecision(canvasId: string, decisionId: string) {
+async function summarizeDecision(canvasId: string, decision: DesignDecision) {
   const anthropic = getClient()
   if (!anthropic) return
-  const decision = (await persist.readDecisions(canvasId)).find((d) => d.id === decisionId)
-  if (!decision || decision.summary) return
   const res = await anthropic.messages.create({
     model: MODEL,
     max_tokens: 100,
@@ -69,7 +68,7 @@ Rewrite it as ONE short, general style preference for this project's design memo
     .replace(/^["“]+|["”.]+$/g, '')
     .slice(0, 120)
   if (summary && store.getCanvas(canvasId)?.decisionCaptureEnabled !== false)
-    await actions.setDecisionSummary(canvasId, decisionId, summary)
+    await actions.setDecisionSummary(canvasId, decision.id, summary)
 }
 
 /* Every captured decision gets judged — no "wait for N" gate. Whether one
@@ -115,8 +114,7 @@ const DISTILL_TOOL: Anthropic.Tool = {
 async function distill(canvasId: string) {
   const anthropic = getClient()
   if (!anthropic) return
-  const undistilled = (await persist.readDecisions(canvasId)).filter((d) => !d.distilledAt)
-  const decisions = undistilled.slice(0, MAX_WINDOW)
+  const decisions = (await persist.readDecisions(canvasId)).filter((d) => !d.distilledAt).slice(0, MAX_WINDOW)
   if (decisions.length === 0) return
   const proposals = await persist.readProposals(canvasId)
   /* one open proposal at a time — a stack of pending cards reads as spam */
@@ -184,13 +182,12 @@ Do not restate anything a guide already covers. Prefer an existing guide's slug;
     .slice(0, 64)
   /* While the model was running an editor may have disabled capture. */
   if (store.getCanvas(canvasId)?.decisionCaptureEnabled === false) return
-  const guideTitle = input.guide_title?.trim().slice(0, 80)
   /* evidence is consumed only when it turns into a proposal — a "no rule yet"
      verdict leaves the decisions in the window so a slow-building pattern is
      never buried. Re-runs only happen on NEW captures, so this cannot loop. */
   const proposal = await actions.addProposal(canvasId, {
     guideName: actions.GUIDELINE_NAME_RE.test(slug) ? slug : 'style-notes',
-    ...(guideTitle ? { guideTitle } : {}),
+    guideTitle: input.guide_title?.trim().slice(0, 80) || undefined,
     rule: input.rule.trim(),
     rationale: input.rationale?.trim() || 'Distilled from recent feedback.',
     basedOn: decisions.map((d) => d.id),
