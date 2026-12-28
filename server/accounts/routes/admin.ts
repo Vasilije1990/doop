@@ -111,10 +111,14 @@ on('GET /api/admin/agent-feedback', signedIn, async ({ query: { kind, q, before 
  *  up (read-only here), the workspaces a newcomer could be put in, and
  *  whether an admin has come in through SSO (the auto-redirect guard). */
 async function instanceSettingsView() {
+  const { defaultWorkspaceId, ...settings } = getInstanceSettings()
+  const all = await workspaces.listAll()
+  /* a default workspace deleted since is none */
+  const kept = all.some((ws) => ws.id === defaultWorkspaceId) ? defaultWorkspaceId : null
   return {
-    settings: getInstanceSettings(),
+    settings: { ...settings, defaultWorkspaceId: kept },
     providers: loginProvidersConfig(),
-    workspaces: await workspaces.listAll(),
+    workspaces: all,
     ssoAdminSignedIn: await ssoAdminSignedIn(),
   }
 }
@@ -139,7 +143,7 @@ on('GET /api/admin/workspaces', signedIn, () => workspaces.listAll())
  *  (402 for a workspace that cannot grow). A banned account is refused (409):
  *  a seat would be billed for someone who cannot sign in. */
 on('POST /api/admin/workspaces/:id/members', signedIn, async ({ user: admin, params, body: { userId, role } }) => {
-  const ws = workspaces.getWorkspace(params.id)
+  const ws = await workspaces.getWorkspace(params.id)
   if (!ws) return refuse(404, 'workspace not found')
   if (!(await workspaceActive(ws.id))) return workspaces.planRequired(ws)
   const [user] = userId

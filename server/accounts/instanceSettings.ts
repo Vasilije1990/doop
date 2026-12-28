@@ -33,14 +33,9 @@ export async function hydrateInstanceSettings(): Promise<void> {
     : { ...DEFAULT_INSTANCE_SETTINGS }
 }
 
-/** The settings as they stand, with a default workspace that no longer
- *  exists read as none (a deleted workspace does not have to clean up here). */
+/** The settings as they stand. Their default workspace may be gone since: whoever uses it looks it up. */
 export function getInstanceSettings(): InstanceSettings {
-  const defaultWorkspaceId =
-    current.defaultWorkspaceId && workspaces.getWorkspace(current.defaultWorkspaceId)
-      ? current.defaultWorkspaceId
-      : null
-  return { ...current, defaultWorkspaceId }
+  return current
 }
 
 /** What the sign-in page is told. Auto-redirect is only ever reported on
@@ -59,7 +54,8 @@ export interface PatchContext {
   ssoConfigured: boolean
   /** has any instance admin signed in through the OIDC provider? */
   ssoAdminSignedIn: boolean
-  workspaceExists: (id: string) => boolean
+  /** is the default workspace it names there? */
+  workspaceExists: boolean
 }
 
 /**
@@ -73,7 +69,7 @@ export function refusalFor(patch: InstanceSettingsPatch, ctx: PatchContext): Ins
     if (!ctx.ssoConfigured) return 'sso_not_configured'
     if (!ctx.ssoAdminSignedIn) return 'sso_no_admin_signed_in'
   }
-  if (patch.defaultWorkspaceId && !ctx.workspaceExists(patch.defaultWorkspaceId)) return 'workspace_not_found'
+  if (patch.defaultWorkspaceId && !ctx.workspaceExists) return 'workspace_not_found'
   return null
 }
 
@@ -117,7 +113,7 @@ export function updateInstanceSettings(
     const refusal = refusalFor(patch, {
       ssoConfigured,
       ssoAdminSignedIn: patch.ssoAutoRedirect ? await ssoAdminSignedIn() : false,
-      workspaceExists: (id) => workspaces.getWorkspace(id) !== undefined,
+      workspaceExists: !!patch.defaultWorkspaceId && !!(await workspaces.getWorkspace(patch.defaultWorkspaceId)),
     })
     if (refusal) return { refusal }
     const change = { ...patch, updatedAt: Date.now(), updatedBy }
