@@ -111,13 +111,15 @@ const MAX_SWEEP_RUNS = 24
 const running = new Set<string>()
 const queued = new Set<string>()
 
-/** The canvas's cards that are over since a run began: stopped, failed or done, by a person or by the run. One that
- *  Retry opens again stays over for this run: it is still letting go, and the card is the next one's. */
+/** Which cards that a run took are over since: stopped, failed or done, by a person or by the run. What ends is one
+ *  claim of a card. Retry opens the card for the next claim: the run that lost it is still letting go. */
 function watchCards(canvasId: string) {
-  const watch = { over: new Set<string>(), changed: () => {} }
+  const over = new Set<string>()
+  const claimOf = (card: AgentTask) => `${card.id} ${card.claimedAt}`
+  const watch = { isOver: (card: AgentTask) => over.has(claimOf(card)), changed: () => {} }
   const end = onCanvasEvent((id, event) => {
     if (id !== canvasId || (event.type !== 'task.failed' && event.type !== 'task.completed')) return
-    watch.over.add(event.task.id)
+    over.add(claimOf(event.task))
     watch.changed()
   })
   return { watch, end }
@@ -233,7 +235,8 @@ async function runAgent(
      tried again until it does (`unattended`): in an outage the run waits, since it could store
      nothing either. After any other failure that work waits, and the run goes on with the rest */
   const claimed = await orNone(actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter))
-  const allCards = await orNone(actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter))
+  /* as they were taken: what others do to a card later is heard of, not read off it (`watchCards`) */
+  const allCards = structuredClone(await orNone(actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter)))
   const comments = await orNone(actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter))
   if (!model.userId && RESIDENT_TASK_LIMIT <= 0) {
     const reason =
@@ -253,7 +256,7 @@ async function runAgent(
      repo-reading tools; only prompt cards go through the chat loop below */
   const repoCards = allCards.filter((c) => c.kind)
   const cards = allCards.filter((c) => !c.kind)
-  const canceled = () => cards.length > 0 && cards.every(({ id }) => watch.over.has(id))
+  const canceled = () => cards.length > 0 && cards.every(watch.isOver)
 
   /* presence otherwise only refreshes on tool activity, and the sweep's TTL
      is shorter than a big generation turn */
@@ -266,7 +269,7 @@ async function runAgent(
 
   if (repoCards.length > 0) {
     try {
-      await runRepoCards(canvasId, repoCards, model, actor, watch.over)
+      await runRepoCards(canvasId, repoCards, model, actor, watch.isOver)
     } catch (err) {
       /* the runner fails cards one by one; this is the backstop for a
          failure outside any card, so none stays claimed forever */

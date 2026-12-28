@@ -462,18 +462,18 @@ function isAccountError(err: unknown): boolean {
  * cards, so every outcome here is a card outcome: advanced on success,
  * failed with a reason otherwise. Design-system cards run first — the guide
  * they pin grounds the sketches — then sketches, a couple at a time.
- * `over` gains the id of each card that ends meanwhile, one a person stops too: that one is not worked on.
+ * A card that is over meanwhile (`isOver`), as when a person stops it, is not worked on.
  */
 export async function runRepoCards(
   canvasId: string,
   cards: AgentTask[],
   model: AgentModel,
   actor: Actor,
-  over: ReadonlySet<string>,
+  isOver: (card: AgentTask) => boolean,
 ): Promise<void> {
   /* the Claude Plan runs whole agent sessions on the person's desktop and
      cannot take single model turns: hand it the cards with repo tools */
-  if (model.runHarness) return runRepoCardsOnHarness(canvasId, cards, model, actor, over)
+  if (model.runHarness) return runRepoCardsOnHarness(canvasId, cards, model, actor, isOver)
   const repoCards = cards.filter(isRepoCard)
   const byConnection = new Map<string, RepoCard[]>()
   for (const card of repoCards) {
@@ -510,7 +510,7 @@ export async function runRepoCards(
     /* the design system first: it becomes a pinned canvas guideline every
        agent follows, and it grounds the sketches below */
     for (const card of group.filter((c) => c.kind === 'design-system')) {
-      if (over.has(card.id)) continue
+      if (isOver(card)) continue
       if (accountDead) {
         await actions.failCard(canvasId, card.id, accountDead)
         continue
@@ -532,7 +532,7 @@ export async function runRepoCards(
     console.log(`[github-recon] ${queue.length} screen(s) from ${repo} on ${model.label}`)
     const worker = async () => {
       for (let card = queue.shift(); card; card = queue.shift()) {
-        if (over.has(card.id)) continue
+        if (isOver(card)) continue
         if (accountDead) {
           await actions.failCard(canvasId, card.id, accountDead)
           continue
@@ -944,7 +944,7 @@ async function runRepoCardsOnHarness(
   cards: AgentTask[],
   model: AgentModel,
   actor: Actor,
-  over: ReadonlySet<string>,
+  isOver: (card: AgentTask) => boolean,
 ): Promise<void> {
   const open = new Map<string, AgentTask>()
   const sections = new Map<string, string>()
@@ -993,7 +993,7 @@ async function runRepoCardsOnHarness(
     content,
     ...(isError ? { is_error: true } : {}),
   })
-  const done = () => [...open.keys()].every((id) => over.has(id))
+  const done = () => [...open.values()].every(isOver)
   let result: Awaited<ReturnType<NonNullable<AgentModel['runHarness']>>>
   try {
     result = await model.runHarness!({
@@ -1006,7 +1006,7 @@ async function runRepoCardsOnHarness(
       execute: async (block) => {
         const input = (block.input ?? {}) as Record<string, unknown>
         const card = open.get(String(input.card_id ?? ''))
-        if (!card || over.has(card.id)) return reply(block, `No open card ${String(input.card_id)}.`, true)
+        if (!card || isOver(card)) return reply(block, `No open card ${String(input.card_id)}.`, true)
         try {
           if (block.name === 'read_repo_files') {
             const paths = Array.isArray(input.paths) ? input.paths.map(String) : []
@@ -1052,5 +1052,5 @@ async function runRepoCardsOnHarness(
     : result.fromDoop
       ? result.text
       : `Your Claude Plan stopped: ${result.text.slice(0, 200)}. Retry when you are ready.`
-  for (const id of open.keys()) if (!over.has(id)) await actions.failCard(canvasId, id, reason)
+  for (const card of open.values()) if (!isOver(card)) await actions.failCard(canvasId, card.id, reason)
 }
