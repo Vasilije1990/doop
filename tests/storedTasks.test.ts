@@ -21,10 +21,13 @@ vi.mock('../server/agents/resident.ts', () => ({ onFeedback: () => {} }))
 const newCanvas = async () => (await transaction(async () => store.createCanvas('Tasks'))).id
 const worker = actions.resolveActor({ name: STORYBOOK_WORKER, kind: 'agent', owner: 'Ada' })
 let canvasId: string
+/** the tasks the room heard of */
+let told: string[]
 
 beforeEach(async () => {
+  told = []
   actions.wire(
-    () => {},
+    (_canvasId, message) => void (message.type === 'task' && told.push(message.task.status)),
     () => {},
   )
   canvasId = await newCanvas()
@@ -98,6 +101,41 @@ it('stores the task a frame starts with the frame, and nothing when that is undo
   expect(task).toMatchObject({ status: 'Designing “Hero”', auto: true, frameIds: [hero!.id, pricing!.id] })
   expect(others).toEqual([])
   expect(await actions.hasAnnouncedTask(canvasId, claude('ada'))).toBe(false)
+})
+
+it('stores no task when Postgres refuses the frame it goes with', async () => {
+  const refusal = Object.assign(new Error('out of range'), { severity: 'ERROR', code: '22003' })
+  vi.spyOn(db, 'transaction').mockRejectedValueOnce(refusal)
+  await expect(transaction(async () => draw('Hero'))).rejects.toThrow()
+  expect(await shown()).toEqual([])
+  expect(told).toEqual([])
+})
+
+/** Postgres takes the next transaction, but the connection is cut before it says so. */
+function loseNextAnswer() {
+  const run = db.transaction.bind(db)
+  vi.spyOn(db, 'transaction').mockImplementationOnce(async (work) => {
+    await run(work)
+    throw new Error('Connection terminated unexpectedly')
+  })
+}
+
+it('tells the room of a frame’s task also when the answer to its commit got lost', async () => {
+  loseNextAnswer()
+  await transaction(async () => draw('Hero'))
+  expect(await shown()).toEqual([['Designing “Hero”', false]])
+  expect(told).toEqual(['Designing “Hero”'])
+})
+
+it('starts one task, and tells the room, when the answer to it got lost', async () => {
+  loseNextAnswer()
+  const { id } = await actions.startProgressTask(canvasId, worker, 'Reading the stories', 4)
+  loseNextAnswer()
+  await actions.setAgentStatus(canvasId, claude('ada'), 'Drawing the header')
+  const [status, job, ...others] = await persist.readTasks(canvasId)
+  expect([status!.status, job!.id]).toEqual(['Drawing the header', id])
+  expect(others).toEqual([])
+  expect(told).toEqual(['Reading the stories', 'Drawing the header'])
 })
 
 it('starts and ends the task of a frame streamed in one operation', async () => {

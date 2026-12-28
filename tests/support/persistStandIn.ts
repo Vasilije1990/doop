@@ -95,7 +95,7 @@ const openTasksOf = (canvasId: string, agent: Parameters<Persist['hasAnnouncedTa
   tasksOf(canvasId).filter((task) => isAgentsTask(task, agent) && !task.endedAt)
 
 function changeWork(...[canvasId, of, decide]: Parameters<Persist['changeWork']>): AgentTask[] {
-  const work = 'id' in of ? [taskOn(canvasId, of.id)].filter((task) => !!task) : openTasksOf(canvasId, of.agent)
+  const work = of.id ? [taskOn(canvasId, of.id)].filter((task) => !!task) : openTasksOf(canvasId, of.agent!)
   return decide(work.filter((task) => !task.queuedBy)).map((task) => {
     saveTask(canvasId, task)
     return taskOn(canvasId, task.id)!

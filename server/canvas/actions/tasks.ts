@@ -34,7 +34,12 @@ function changeWorkWithCommit(
   then: (changed: AgentTask[]) => void = () => {},
 ) {
   let changed: AgentTask[] = []
-  storeRow(canvasId, (rows) => persist.changeWorkWith(rows, canvasId, of, decide, (tasks) => (changed = tasks)))
+  storeRow(canvasId, (rows) =>
+    persist.changeWorkWith(rows, canvasId, of, decide, (tasks) => {
+      /* a commit whose answer got lost is made again, and finds nothing left to change */
+      if (tasks.length) changed = tasks
+    }),
+  )
   atCommitOn(canvasId, () => () => {
     then(changed)
     tell(canvasId, changed)
@@ -83,15 +88,18 @@ export function narrateAgent(canvasId: string, actor: Actor, status: string) {
  *  `failed` is a status saying why a run stopped ("Hit a snag — waiting for
  *  a retry"): its row closes as a failure at once, so the clear at the end
  *  of the run cannot close it as done work. */
-export const setAgentStatus = (canvasId: string, actor: Actor, status: string, options: { failed?: boolean } = {}) =>
-  unattended(async () => {
-    const clean = status.trim()
+export function setAgentStatus(canvasId: string, actor: Actor, status: string, options: { failed?: boolean } = {}) {
+  const clean = status.trim()
+  const now = Date.now()
+  const failure = options.failed && clean ? { failedAt: now, failureReason: clean, endedAt: now } : undefined
+  const next = clean ? { ...newTask(actor, clean, now), ...failure } : undefined
+  return unattended(async () => {
     agentTouch(canvasId, actor, undefined, clean || null)
-    const now = Date.now()
-    const failure = options.failed && clean ? { failedAt: now, failureReason: clean, endedAt: now } : undefined
-    const next = clean ? { ...newTask(actor, clean, now), ...failure } : undefined
+    resumeUntil.delete(resumeKey(canvasId, actor))
     const changed = await changeWork(canvasId, { agent: actor }, (open) => {
       const [latest] = open
+      /* stored by a try before this one, whose answer got lost */
+      if (next && latest?.id === next.id) return [latest]
       /* A matching inferred task is now the agent's own announcement. */
       if (latest?.status === clean) return latest.auto || failure ? [{ ...latest, auto: undefined, ...failure }] : []
       const ended = open.map((task) => ({ ...task, endedAt: now }))
@@ -99,10 +107,10 @@ export const setAgentStatus = (canvasId: string, actor: Actor, status: string, o
       const runStartedAt = latest && (latest.runStartedAt ?? latest.startedAt)
       return [...ended, { ...next, ...(runStartedAt ? { runStartedAt } : {}) }]
     })
-    resumeUntil.delete(resumeKey(canvasId, actor))
     if (next && changed.some(({ id }) => id === next.id))
       logActivity(canvasId, actor, failure ? `stopped: ${clean}` : `is working on: ${clean}`)
   })
+}
 
 /* ------------------------------------------------------------------ */
 /* Progress tasks: a server-side job (an import) shown the way an      */
@@ -113,14 +121,15 @@ export const setAgentStatus = (canvasId: string, actor: Actor, status: string, o
 /** Open a task with `total` countable steps for `actor`. Unlike
  *  setAgentStatus, later updates rewrite this one task instead of closing it
  *  and opening another — forty steps are one job, not forty tasks. */
-export const startProgressTask = (canvasId: string, actor: Actor, status: string, total: number): Promise<AgentTask> =>
-  unattended(async () => {
-    const task = { ...newTask(actor, status, Date.now()), progress: { done: 0, total: Math.max(1, total) } }
+export function startProgressTask(canvasId: string, actor: Actor, status: string, total: number): Promise<AgentTask> {
+  const task = { ...newTask(actor, status, Date.now()), progress: { done: 0, total: Math.max(1, total) } }
+  return unattended(async () => {
     await changeWork(canvasId, { id: task.id }, () => [task])
     agentTouch(canvasId, actor, undefined, status)
     logActivity(canvasId, actor, `started: ${status}`)
     return task
   })
+}
 
 /** Move a progress task along: new wording, more steps done, or both. Also
  *  the job's heartbeat — presence would otherwise expire mid-import and fail
@@ -253,8 +262,12 @@ function resumeStatus(canvasId: string, actor: Actor, frameId: string): boolean 
   if (!id) return false
   changeWorkWithCommit(
     canvasId,
-    { id },
-    ([task]) => (task?.endedAt ? [{ ...task, endedAt: undefined, frameIds: withFrame(task, frameId) }] : []),
+    { agent: actor, id },
+    /* unless the agent has said something else by then */
+    ([task]) =>
+      task?.endedAt && resumable(canvasId, actor) === id
+        ? [{ ...task, endedAt: undefined, frameIds: withFrame(task, frameId) }]
+        : [],
     ([task]) => {
       resumeUntil.delete(resumeKey(canvasId, actor))
       agentTouch(canvasId, actor, frameId, task?.status)

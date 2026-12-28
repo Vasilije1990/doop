@@ -904,8 +904,9 @@ export function saveTask(rows: RowBatch, canvasId: string, task: AgentTask) {
 /* What an agent says it works on (its statuses) and a job's progress are never in memory: a change reads what is there,
    locked, and stores what it becomes. */
 
-/** An agent's open work, newest first, or one piece of it, open or not. Never a card. */
-export type WorkOf = { agent: Pick<Actor, 'name' | 'agentKey'> } | { id: string }
+/** An agent's open work, newest first, or one piece of work, open or not. Never a card. Changes that name the agent
+ *  go one after the other. */
+export type WorkOf = { agent: Pick<Actor, 'name' | 'agentKey'>; id?: string } | { agent?: undefined; id: string }
 
 /** What to store, given the work as it is: what changed of it, and what is new. It may be asked twice. */
 export type DecideWork = (work: AgentTask[]) => AgentTask[]
@@ -917,9 +918,12 @@ const agentsTasks = (canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>) 
     eq(sql`coalesce(${t.tasks.agentKey}, ${t.tasks.agentName})`, agentKeyOf(agent)),
   )
 
-async function changeWorkIn(tx: Pick<Db, 'select' | 'insert'>, canvasId: string, of: WorkOf, decide: DecideWork) {
-  const those =
-    'id' in of ? and(eq(t.tasks.id, of.id), eq(t.tasks.canvasId, canvasId)) : agentsTasks(canvasId, of.agent)
+type WorkTx = Pick<Db, 'select' | 'insert' | 'execute'>
+
+async function changeWorkIn(tx: WorkTx, canvasId: string, { agent, id }: WorkOf, decide: DecideWork) {
+  /* an agent sends calls side by side: without this, each would find nothing open, and leave a task of its own open */
+  if (agent) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`work:${canvasId}:${agentKeyOf(agent)}`}))`)
+  const those = id ? and(eq(t.tasks.id, id), eq(t.tasks.canvasId, canvasId)) : agent && agentsTasks(canvasId, agent)
   const work = await tx
     .select()
     .from(t.tasks)

@@ -94,10 +94,12 @@ page: [INDEX.md](INDEX.md).
   (`canvasesWithWaitingCards`, `canvasesWithWaitingFeedback`). A row holds all a page shows: how far an import is, stored at
   each step, and when the run a status belongs to began.
 - What an agent says it works on (`setAgentStatus`) and a job's progress (`startProgressTask`, …) are never in memory
-  (`server/canvas/actions/tasks.ts`): a change locks the agent's open tasks, decides in plain code what they become and
-  stores that at once (`persist.changeWork`), then tells the room. What a frame write does to them (`recordFrameWork`: the
-  task it starts, the frame it names) goes with that write's commit, and is undone with it (`changeWorkWith`). A job's or
-  a timer's change is tried again while Postgres does not take it; a step of an import is left out instead. Tests:
+  (`server/canvas/actions/tasks.ts`): a change reads the agent's open tasks, decides in plain code what they become and
+  stores that at once (`persist.changeWork`), then tells the room. Changes of one agent's work go one after the other
+  (a Postgres advisory lock), since agents send calls side by side; the embedded Postgres of the tests runs one
+  transaction at a time and cannot show a mistake there. What a frame write does to them (`recordFrameWork`: the task it
+  starts, the frame it names) goes with that write's commit, and is undone with it (`changeWorkWith`). A job's or a
+  timer's change is tried again while Postgres does not take it; a step of an import is left out instead. Tests:
   `storedTasks.test.ts`, `presenceExpiry.test.ts`, `taskFrames.test.ts`.
 - Changes of cards are made in memory, and their rows are stored as the operation commits. A canvas's cards are in memory
   only while it is open: its opening reads them (`store.loadContent`, through `store.keepPerCanvas(actions.logsKeeper)`
