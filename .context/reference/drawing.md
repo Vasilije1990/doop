@@ -210,8 +210,10 @@ page: [INDEX.md](INDEX.md).
   nothing. A field given `slider={[min, max]}` (element and fill opacity, corner radius) is also a
   slider (`useValueSlide`). Corner radius shows a track and thumb on hover. Percentage fields show only the
   number and unit. Dragging across a field moves the value by the share of the width travelled (never jumping to the
-  pointer); a click still types, mouse and pen only. Tests: `inspectorScrub.test.tsx`, `valueScrub.test.tsx`,
-  `valueSlide.test.tsx`, `elementPanel.browser.test.ts`.
+  pointer); a click still types, mouse and pen only. What was typed shows until the panel has read the layer again
+  with that edit in it, then the layer's value does, also when it is the one from before (`PropertyReadContext`).
+  Tests: `inspectorScrub.test.tsx`, `valueScrub.test.tsx`, `valueSlide.test.tsx`, `propertyField.test.tsx`,
+  `elementPanel.browser.test.ts`, `components.browser.test.ts`.
 - Frame fill (`FrameFillSection` in `Inspector.tsx`, `rootFill` in `src/frame-runtime/inspect.ts`): the frame
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
   (`FillSection` in `ElementPanel.tsx`: color, opacity, token binding, image fill). It edits the

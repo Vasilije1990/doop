@@ -46,7 +46,13 @@ import { Button } from './ui/button'
 import { Spinner } from './ui/toast'
 import { Input } from './ui/input'
 import { Textarea } from './ui/textarea'
-import { NumberField, PropertyScrubContext, PropertySection, StaticField } from './ui/property-field'
+import {
+  NumberField,
+  PropertyReadContext,
+  PropertyScrubContext,
+  PropertySection,
+  StaticField,
+} from './ui/property-field'
 import { DEFAULT_BLEED_MM, PAPER_SIZES, trimSizeMm } from '../../shared/printSizes'
 import { screenSizeFor } from '../../shared/frameSizes'
 import { frameTemplateGroups } from '../lib/frameTemplates'
@@ -442,7 +448,9 @@ function FrameFillSection({ frame }: { frame: Frame }) {
     <PropertyScrubContext.Provider
       value={{ onStart: () => scrub('begin'), onEnd: (cancel) => scrub(cancel ? 'cancel' : 'commit') }}
     >
-      <FillSection frame={frame} selector={selector} info={{ ...fill, vector: null }} apply={apply} />
+      <PropertyReadContext.Provider value={fill}>
+        <FillSection frame={frame} selector={selector} info={{ ...fill, vector: null }} apply={apply} />
+      </PropertyReadContext.Provider>
     </PropertyScrubContext.Provider>
   )
 }

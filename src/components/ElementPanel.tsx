@@ -54,6 +54,7 @@ import { useStore as useDraftStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { editorSession } from '../lib/editorSession'
 import { partSelection, commitPartStyles, previewParts, localStyleRows, type PartSelection } from '../lib/partStyles'
+import { savingProperties } from '../lib/propertyEdits'
 import { ComponentSection, DraftNotice, ResetPropertyButton } from './ComponentSection'
 import { Tooltip } from './ui/tooltip'
 import { familyWeights, fontStack, libraryFamilies } from '../../shared/fonts'
@@ -112,6 +113,7 @@ import {
   FieldUnit,
   NumberField,
   LengthField,
+  PropertyReadContext,
   PropertyScrubContext,
   PropertyRow,
   PropertySection,
@@ -338,14 +340,16 @@ export function ElementPanel({
               <PropertyScrubContext.Provider
                 value={{ onStart: () => scrub('begin'), onEnd: (cancel) => scrub(cancel ? 'cancel' : 'commit') }}
               >
-                <DesignTab
-                  key={`${frame.id}:${selector}`}
-                  frame={frame}
-                  selector={selector}
-                  info={info}
-                  apply={apply}
-                  editGeometry={editGeometry}
-                />
+                <PropertyReadContext.Provider value={info}>
+                  <DesignTab
+                    key={`${frame.id}:${selector}`}
+                    frame={frame}
+                    selector={selector}
+                    info={info}
+                    apply={apply}
+                    editGeometry={editGeometry}
+                  />
+                </PropertyReadContext.Provider>
               </PropertyScrubContext.Provider>
             ) : standIn ? (
               <div aria-busy="true" inert>
@@ -1092,6 +1096,8 @@ function LocalStyles({ selection }: { selection: PartSelection }) {
 
 function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: string[]; guarded?: boolean }) {
   const [layers, setLayers] = useState<InspectedLayer[] | null>(null)
+  /* a field keeps what was just committed in it through the reads that cannot have it yet */
+  const [settled, setSettled] = useState(layers)
   const t = useT()
   const scrubbing = useRef(false)
   const defs = useStore((s) => s.canvas?.components)
@@ -1110,11 +1116,18 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
   )
 
   const readLayers = useCallback(() => inspectLayers(frame.id, picks), [frame.id, picks])
-  useFrameReads(frame.id, readLayers, setLayers)
+  const show = useCallback(
+    (next: InspectedLayer[]) => {
+      setLayers(next)
+      if (!savingProperties(frame.id)) setSettled(next)
+    },
+    [frame.id],
+  )
+  useFrameReads(frame.id, readLayers, show)
   function send(edits: PickedLayerEdit[], phase: PanelEditPhase) {
     editPickedLayers(frame.id, edits, phase)
       .then((next) => {
-        if (next) setLayers(next)
+        if (next) show(next)
       })
       .catch(console.error)
   }
@@ -1174,22 +1187,24 @@ function PickedDesign({ frame, picks, guarded = false }: { frame: Frame; picks: 
             {t('inspector.editableLayerCount', { editable: layers.length, total: picks.length })}
           </p>
         )}
-        <DesignTab
-          frame={frame}
-          selector={primary.selector}
-          info={primary.info}
-          layers={layers}
-          editablePaint={selected?.paint}
-          apply={(styles) =>
-            change(
-              layers.map(({ selector, info }) => ({
-                selector,
-                styles: typeof styles === 'function' ? styles(info) : styles,
-              })),
-            )
-          }
-          editGeometry={(geometry) => change(editable.map(({ selector }) => ({ selector, geometry })))}
-        />
+        <PropertyReadContext.Provider value={settled}>
+          <DesignTab
+            frame={frame}
+            selector={primary.selector}
+            info={primary.info}
+            layers={layers}
+            editablePaint={selected?.paint}
+            apply={(styles) =>
+              change(
+                layers.map(({ selector, info }) => ({
+                  selector,
+                  styles: typeof styles === 'function' ? styles(info) : styles,
+                })),
+              )
+            }
+            editGeometry={(geometry) => change(editable.map(({ selector }) => ({ selector, geometry })))}
+          />
+        </PropertyReadContext.Provider>
       </div>
     </PropertyScrubContext.Provider>
   )

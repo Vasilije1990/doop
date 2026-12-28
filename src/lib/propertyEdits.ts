@@ -298,6 +298,13 @@ async function dispatch(
   }
 }
 
+/** Whether an instance's edit made here is still on its way, so that this frame does not show it yet. */
+export function savingProperties(frameId: string) {
+  return Object.values(editorSession().propertyDrafts.getState()).some(
+    ({ command, state }) => state === 'saving' && command.frameId === frameId,
+  )
+}
+
 type Pending = { command: SetProperty | SetPartField | SetSlotText | EditOverrides; priority?: StylePriority }
 
 function fieldKey({ command }: Pending) {
