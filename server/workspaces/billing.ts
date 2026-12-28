@@ -69,7 +69,7 @@ export interface CurrentSubscription {
   /** epoch ms */
   boughtAt: number
   /** what is stored of it */
-  row: Omit<typeof stripeSubscriptions.$inferInsert, 'syncedAt'>
+  row: typeof stripeSubscriptions.$inferInsert
 }
 
 function currentSubscription(sub: Stripe.Subscription): CurrentSubscription {

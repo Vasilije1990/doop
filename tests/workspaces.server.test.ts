@@ -300,7 +300,7 @@ describe('workspaces (self-hosted, billing off)', () => {
     const billing = { status: 'active', plan: 'team', interval: 'year', seats: 5, seatsBought: 4 }
     await server.sql(`update workspaces set seats_bought = 4 where id = '${workspaceId}'`)
     await server.sql(
-      `insert into stripe_subscriptions (id, status, interval, quantity, synced_at) values ('sub_1', 'active', 'year', 5, 1)`,
+      `insert into stripe_subscriptions (id, status, interval, quantity) values ('sub_1', 'active', 'year', 5)`,
     )
     await server.sql(
       `insert into workspace_subscriptions (workspace_id, plan, stripe_subscription_id, created_at)

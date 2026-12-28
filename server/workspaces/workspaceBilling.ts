@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from 'drizzle-orm'
+import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { db, type Db } from '../db/index.ts'
 import * as t from '../db/schema.ts'
 import { mustSave } from '../db/writes/notSaved.ts'
@@ -134,7 +134,7 @@ async function changeBilling(workspaceId: string, change: (tx: Transaction) => P
 
 /** Store what Stripe answered for a subscription of this workspace. */
 async function storeSubscription(tx: Transaction, workspaceId: string, answer: stripe.CurrentSubscription) {
-  const row = { ...answer.row, syncedAt: Date.now() }
+  const { row } = answer
   await tx.insert(t.stripeSubscriptions).values(row).onConflictDoUpdate({ target: t.stripeSubscriptions.id, set: row })
   await tx
     .insert(t.workspaceSubscriptions)
@@ -147,20 +147,18 @@ async function storeSubscription(tx: Transaction, workspaceId: string, answer: s
 }
 
 const storeQuantity = (tx: Transaction, subscriptionId: string, quantity: number) =>
-  tx
-    .update(t.stripeSubscriptions)
-    .set({ quantity, syncedAt: Date.now() })
-    .where(eq(t.stripeSubscriptions.id, subscriptionId))
+  tx.update(t.stripeSubscriptions).set({ quantity }).where(eq(t.stripeSubscriptions.id, subscriptionId))
 
-/** When each Stripe subscription of a workspace was last stored. Another answer than before: another server stored one. */
-async function syncTimes(from: Pick<Db, 'select'>, workspaceId: string): Promise<string> {
+/** Which write each Stripe subscription of a workspace is from: Postgres's `xmin`, another after every write. Another
+ *  answer than before means that another server stored one. */
+async function storedVersions(from: Pick<Db, 'select'>, workspaceId: string): Promise<string> {
   const rows = await from
-    .select({ syncedAt: t.stripeSubscriptions.syncedAt })
+    .select({ version: sql<string>`${t.stripeSubscriptions}.xmin::text` })
     .from(t.workspaceSubscriptions)
     .innerJoin(t.stripeSubscriptions, itsStripeSubscription)
     .where(eq(t.workspaceSubscriptions.workspaceId, workspaceId))
     .orderBy(t.stripeSubscriptions.id)
-  return rows.map((row) => row.syncedAt).join()
+  return rows.map((row) => row.version).join()
 }
 
 const billingChains = new Map<string, Promise<unknown>>()
@@ -189,7 +187,7 @@ function onBillingChain<T>(workspaceId: string, work: () => Promise<T>): Promise
 export function applySubscription(workspaceId: string, subscriptionId: string): Promise<WorkspaceBilling | undefined> {
   return onBillingChain(workspaceId, async () => {
     /* what is stored first: what another server stores from here on makes Stripe's answers below old ones */
-    const before = await syncTimes(db, workspaceId)
+    const before = await storedVersions(db, workspaceId)
     const current = await readBilling(workspaceId)
     const reported = current && (await stripe.readSubscription(subscriptionId))
     if (!reported || (reported.workspaceId && reported.workspaceId !== workspaceId)) return undefined
@@ -201,7 +199,7 @@ export function applySubscription(workspaceId: string, subscriptionId: string): 
     )
     if (answers.length > 1 && answers.every(isLive)) await cancelDuplicate(workspaceId, answers[0]!)
     await changeBilling(workspaceId, async (tx) => {
-      if ((await syncTimes(tx, workspaceId)) !== before)
+      if ((await storedVersions(tx, workspaceId)) !== before)
         throw new Error('another server stored a subscription meanwhile')
       for (const answer of answers) await storeSubscription(tx, workspaceId, answer)
     })
@@ -225,10 +223,7 @@ export async function endSubscriptions(workspaceId: string): Promise<void> {
   await stripe.cancelSubscription(subscriptionId)
   /* its row outlives the workspace, and no event finds it then */
   await changeBilling(workspaceId, (tx) =>
-    tx
-      .update(t.stripeSubscriptions)
-      .set({ status: 'canceled', syncedAt: Date.now() })
-      .where(eq(t.stripeSubscriptions.id, subscriptionId)),
+    tx.update(t.stripeSubscriptions).set({ status: 'canceled' }).where(eq(t.stripeSubscriptions.id, subscriptionId)),
   )
 }
 

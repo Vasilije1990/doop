@@ -330,10 +330,6 @@ describe('a billing change is stored before it is answered', () => {
     owner.post(`/api/workspaces/${id}/billing/checkout`, { interval: 'month', seats })
   const setSeats = (id: string, seats: number) => owner.put(`/api/workspaces/${id}/billing/seats`, { seats })
 
-  /** As if a server whose clock is far ahead had stored this subscription last. */
-  const syncedAhead = (subId: string) =>
-    server.sql(`update stripe_subscriptions set synced_at = ${(t0 + 1000) * 1000} where id = '${subId}'`)
-
   /** A workspace with a live subscription, on Stripe and on file. */
   async function subscribed(name: string, seats: number): Promise<{ id: string; subId: string }> {
     const id = await workspace(name)
@@ -459,9 +455,7 @@ describe('a billing change is stored before it is answered', () => {
   it('goes by what Postgres holds, not by what the server remembers', async () => {
     const id = await workspace('By hand')
     await server.sql(`insert into stripe_customers values ('${id}', 'cus_by_hand', 1)`)
-    await server.sql(
-      `insert into stripe_subscriptions (id, status, quantity, synced_at) values ('sub_by_hand', 'active', 3, 1)`,
-    )
+    await server.sql(`insert into stripe_subscriptions (id, status, quantity) values ('sub_by_hand', 'active', 3)`)
     await server.sql(
       `insert into workspace_subscriptions (workspace_id, plan, stripe_subscription_id, created_at)
        values ('${id}', 'team', 'sub_by_hand', 1)`,
@@ -478,23 +472,13 @@ describe('a billing change is stored before it is answered', () => {
     expect(await synced.json()).toMatchObject({ status: 'active', plan: 'team', seats: 5 })
   })
 
-  it('takes what Stripe says now, however far the last stored answer is ahead of this clock', async () => {
-    const { id, subId } = await subscribed('Clock behind', 1)
-    await syncedAhead(subId)
-    const ended = { workspaceId: id, status: 'canceled', subId }
-    expect((await subscriptionChanges('evt_end', 'customer.subscription.deleted', t0 + 1, ended)).status).toBe(200)
-    expect(await billingRow(id)).toMatchObject({ status: 'canceled' })
-  })
-
   it('does not store an answer from Stripe when another server stored one since it asked', async () => {
     const { id, subId } = await subscribed('Two servers', 1)
     const news = { workspaceId: id, status: 'past_due', seats: 1, subId }
     const release = stripe.hold()
     const late = subscriptionChanges('evt_late', 'customer.subscription.updated', t0 + 1, news)
     await expect.poll(() => stripe.held).toBe(1)
-    await server.sql(
-      `update stripe_subscriptions set status = 'canceled', synced_at = synced_at + 1 where id = '${subId}'`,
-    )
+    await server.sql(`update stripe_subscriptions set status = 'canceled' where id = '${subId}'`)
     release()
     /* not acknowledged, so Stripe sends it again and the server asks again */
     expect((await late).status).toBe(500)
@@ -514,9 +498,7 @@ describe('a billing change is stored before it is answered', () => {
     const release = stripe.hold()
     const late = here()
     await expect.poll(() => stripe.held).toBe(1)
-    await server.sql(
-      `insert into stripe_subscriptions (id, status, quantity, synced_at) values ('sub_there', 'active', 1, ${t0 * 1000})`,
-    )
+    await server.sql(`insert into stripe_subscriptions (id, status, quantity) values ('sub_there', 'active', 1)`)
     await server.sql(
       `insert into workspace_subscriptions (workspace_id, plan, stripe_subscription_id, created_at)
        values ('${id}', 'team', 'sub_there', ${t0 * 1000})`,
@@ -586,14 +568,6 @@ describe('a billing change is stored before it is answered', () => {
       const { first, second, bought, onlySecondIsLeft } = await boughtTwice('Paid twice, reported backwards')
       expect((await bought(second, t0 + 5)).status).toBe(200)
       expect((await bought(first, t0)).status).toBe(200)
-      await onlySecondIsLeft()
-    })
-
-    it('when the row was last stored by a server whose clock is ahead', async () => {
-      const { first, second, bought, onlySecondIsLeft } = await boughtTwice('Paid twice, clock ahead')
-      expect((await bought(first, t0)).status).toBe(200)
-      await syncedAhead(first)
-      expect((await bought(second, t0 + 5)).status).toBe(200)
       await onlySecondIsLeft()
     })
 
