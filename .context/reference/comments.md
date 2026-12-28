@@ -25,7 +25,8 @@ page: [INDEX.md](INDEX.md).
   `readThread` and `readWaitingComments` in `server/db/persist.ts`), and every change
   (`server/canvas/actions/comments.ts`) is one guarded statement or transaction that answers the comments it changed,
   stored before the room hears of them. So a request is claimed by one run only, an edit needs the `editedAt` its author
-  saw, and nothing is posted to a thread that was resolved or a canvas that was deleted meanwhile. The room join
+  saw, a reply goes where its thread is when it is stored, and nothing is posted to a thread that was resolved or a canvas
+  that was deleted meanwhile. The room join
   reads the comments with its other lists and holds back what the room hears of them until `init` is sent
   (`hearWhileReading`, `server/realtime/broadcast.ts`). At boot one statement fails the requests an agent had claimed
   and not finished.

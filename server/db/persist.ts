@@ -1234,28 +1234,45 @@ export async function readWaitingComments(canvasId: string): Promise<ElementComm
 
 /* Each write answers the comments it stored or changed, as they are now. */
 
-/** Store a new comment, unless its canvas is deleted. A reply is later than all of its thread, which `at` puts in
- *  order, and there is none once the thread is resolved. */
+/** The columns of a comment's `CommentPlace`. */
+const COMMENT_PLACE = {
+  frameId: t.comments.frameId,
+  elementId: t.comments.elementId,
+  elementOrigin: t.comments.elementOrigin,
+  snippet: t.comments.snippet,
+  pageId: t.comments.pageId,
+  x: t.comments.x,
+  y: t.comments.y,
+}
+
+/** Store a new comment, unless its canvas is deleted. A reply goes where its thread is by now, later than all of it
+ *  (`at` puts a thread in order), and there is none once the thread is resolved. */
 export function insertComment(comment: ElementComment): Promise<ElementComment[]> {
   return db.transaction(async (tx) => {
     /* locked, so a deletion of the canvas waits, and takes the comment too */
     const canvas = eq(t.canvases.id, comment.canvasId)
     const kept = await tx.select({ id: t.canvases.id }).from(t.canvases).where(canvas).for('key share')
     if (!kept.length) return []
+    const { from, ...row } = comment
+    let place: Partial<typeof t.comments.$inferInsert> = {}
     if (comment.parentId) {
       const root = and(eq(t.comments.id, comment.parentId), COMMENT_IS.open)
-      /* locked, so the thread is not resolved until the reply is in it */
-      const open = await tx.select({ id: t.comments.id }).from(t.comments).where(root).for('update')
-      if (!open.length) return []
+      /* locked, so the thread is neither resolved nor moved until the reply is in it */
+      const [thread] = await tx.select(COMMENT_PLACE).from(t.comments).where(root).for('update')
+      if (!thread) return []
+      place = thread
     }
     const next = tx
       .select({ at: sql`max(${t.comments.at}) + 1` })
       .from(t.comments)
       .where(threadOf(comment))
-    const { from, ...row } = comment
     const rows = await tx
       .insert(t.comments)
-      .values({ ...storable({ ...row, fromName: from }), at: sql`greatest(${comment.at}::bigint, (${next}))` })
+      .values({
+        ...storable({ ...row, fromName: from }),
+        ...place,
+        at: sql`greatest(${comment.at}::bigint, (${next}))`,
+      })
       .returning()
     return rows.map(commentOf)
   })
@@ -1283,8 +1300,12 @@ export async function rewordComment({ id, at, editedAt }: ElementComment, text: 
   return rows.map(commentOf)
 }
 
+/** Wait for a reply on its way to this comment's thread, which holds the same lock: the next statement sees it. */
+const lockComment = (tx: Pick<Db, 'select'>, id: string) =>
+  tx.select({ id: t.comments.id }).from(t.comments).where(eq(t.comments.id, id)).for('update')
+
 /** Take a whole thread to another place. */
-export async function moveThread(root: ElementComment, anchor: CommentPlace): Promise<ElementComment[]> {
+export function moveThread(root: ElementComment, anchor: CommentPlace): Promise<ElementComment[]> {
   const nowhere = {
     frameId: null,
     elementId: null,
@@ -1294,20 +1315,19 @@ export async function moveThread(root: ElementComment, anchor: CommentPlace): Pr
     x: null,
     y: null,
   }
-  const rows = await db
-    .update(t.comments)
-    .set(storable({ ...nowhere, ...anchor }))
-    .where(threadOf(root))
-    .returning()
-  return rows.map(commentOf)
+  return db.transaction(async (tx) => {
+    await lockComment(tx, root.id)
+    const place = storable({ ...nowhere, ...anchor })
+    const rows = await tx.update(t.comments).set(place).where(threadOf(root)).returning()
+    return rows.map(commentOf)
+  })
 }
 
 /** Resolve a comment, and with a root the open replies under it. */
 export function resolveComments(comment: ElementComment, by: string): Promise<ElementComment[]> {
   const closing = and(comment.parentId ? eq(t.comments.id, comment.id) : threadOf(comment), COMMENT_IS.open)
   return db.transaction(async (tx) => {
-    /* first the lock a reply on its way holds: the update below sees that reply then */
-    await tx.select({ id: t.comments.id }).from(t.comments).where(eq(t.comments.id, comment.id)).for('update')
+    await lockComment(tx, comment.id)
     const rows = await tx.update(t.comments).set({ resolvedBy: by, resolvedAt: Date.now() }).where(closing).returning()
     return rows.map(commentOf)
   })

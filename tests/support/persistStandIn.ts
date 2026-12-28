@@ -64,6 +64,9 @@ function changeStored(is: (comment: ElementComment) => boolean, set: object): El
 const inThread = (of: ElementComment) => (c: ElementComment) =>
   c.id === (of.parentId ?? of.id) || c.parentId === (of.parentId ?? of.id)
 
+const placeOf = ({ frameId, elementId, elementOrigin, snippet, pageId, x, y }: ElementComment) =>
+  structuredClone({ frameId, elementId, elementOrigin, snippet, pageId, x, y })
+
 /** Every frame version filed, oldest first. A test empties it with `filedVersions.length = 0`. */
 export const filedVersions: FrameVersion[] = []
 
@@ -164,9 +167,10 @@ const standIn: Persist = {
   readThread: async (comment) => commentsWhere(inThread(comment)),
   readWaitingComments: async (canvasId) => commentsWhere((c) => c.canvasId === canvasId && COMMENT_IS.waiting!(c)),
   insertComment: async (comment) => {
-    if (comment.parentId && !storedComments.some((c) => c.id === comment.parentId && !c.resolvedAt)) return []
+    const thread = storedComments.find((c) => c.id === comment.parentId && !c.resolvedAt)
+    if (comment.parentId && !thread) return []
     const at = Math.max(comment.at, ...storedComments.filter(inThread(comment)).map((c) => c.at + 1))
-    storedComments.push({ ...comment, at })
+    storedComments.push({ ...comment, ...(thread && placeOf(thread)), at })
     return commentsWhere((c) => c.id === comment.id)
   },
   changeComments: async (ids, state, set) => changeStored((c) => ids.includes(c.id) && COMMENT_IS[state]!(c), set),

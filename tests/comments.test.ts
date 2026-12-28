@@ -134,6 +134,19 @@ it('stores nothing on a canvas that was deleted meanwhile', async () => {
   expect(await persist.readComments(canvasId)).toEqual([])
 })
 
+it('puts a reply where its thread is once it is stored, though it was moved after the reply was begun', async () => {
+  const root = await post()
+  const insert = persist.insertComment
+  vi.spyOn(persist, 'insertComment').mockImplementationOnce(async (comment) => {
+    await persist.moveThread(root, { frameId: 'f1', elementId: 'abc123', snippet: '<p>' })
+    return insert(comment)
+  })
+  const late = await reply(root.id)
+  expect(late).toMatchObject({ parentId: root.id, frameId: 'f1', elementId: 'abc123', snippet: '<p>' })
+  expect(late).not.toHaveProperty('pageId')
+  expect(await read(late!.id)).toEqual(late)
+})
+
 it('tells nobody of a change that Postgres did not take', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const root = await post()

@@ -6,7 +6,7 @@ import * as persist from '../../db/persist.ts'
 import { store } from '../store.ts'
 import { DEFAULT_ROLE_NAME, mentionedRole, mentionedRoles, mentionsFor } from '../../../shared/agents.ts'
 import { canvasPages } from '../../../shared/pages.ts'
-import { isCanvasComment, type CommentAnchorInput } from '../../../shared/comments.ts'
+import { isCanvasComment, type CommentAnchorInput, type CommentPlace } from '../../../shared/comments.ts'
 import type { ActorKind, ElementComment, Frame } from '../../../shared/types.ts'
 import { broadcast, emitEvent, kickResident, logActivity, resolveActor } from './effects.ts'
 import { captureDecision } from './memory.ts'
@@ -39,7 +39,7 @@ export async function addElementComment(
   const anchor = await frameAnchor(frame, input, from)
   /* a frame deleted while its element was being stamped takes no comment */
   if (!store.getFrame(frameId)) return undefined
-  return postComment(frame.canvasId, anchor, input.text, from, fromUserId, 'user', undefined, input.mentions)
+  return postComment(frame.canvasId, anchorFields(anchor), input.text, from, fromUserId, 'user', input.mentions)
 }
 
 /** Re-pin a thread where its root pin was dropped: on an element, on a
@@ -122,12 +122,11 @@ export async function addCanvasComment(
   if (!Number.isFinite(input.x) || !Number.isFinite(input.y)) return undefined
   return postComment(
     canvasId,
-    { pageId: input.pageId, x: input.x, y: input.y },
+    { snippet: '', pageId: input.pageId, x: input.x, y: input.y },
     input.text,
     from,
     fromUserId,
     'user',
-    undefined,
     input.mentions,
   )
 }
@@ -145,24 +144,11 @@ export function replyToComment(
 ): Promise<ElementComment | undefined> {
   return unattended(async () => {
     const open = await openThread(commentId)
-    const anchor = open && replyAnchor(open)
-    if (!anchor) return undefined
-    return postComment(open.root.canvasId, anchor, text, from, fromUserId, kind, open.root.id, mentions)
+    if (!open) return undefined
+    /* its place is the thread's, as it is when the reply is stored */
+    const place = { snippet: '', parentId: open.root.id }
+    return postComment(open.root.canvasId, place, text, from, fromUserId, kind, mentions)
   })
-}
-
-function replyAnchor({ root, frame }: { root: ElementComment; frame?: Frame }): CommentAnchor | undefined {
-  if (frame) {
-    const point = root.x !== undefined && root.y !== undefined ? { point: { x: root.x, y: root.y } } : {}
-    return {
-      frame,
-      ...(root.elementId ? { elementId: root.elementId } : {}),
-      snippet: root.snippet,
-      ...point,
-      ...(root.elementOrigin ? { elementOrigin: root.elementOrigin } : {}),
-    }
-  }
-  return isCanvasComment(root) ? { pageId: root.pageId, x: root.x, y: root.y } : undefined
 }
 
 /** The root a reply to this comment would land under, with its frame when
@@ -181,12 +167,11 @@ export async function openThread(commentId: string): Promise<{ root: ElementComm
 /** Undefined when there is nothing to say, or the thread was resolved or the canvas deleted meanwhile. */
 const postComment = atomic(async function postComment(
   canvasId: string,
-  anchor: CommentAnchor,
+  place: CommentPlace & Pick<ElementComment, 'parentId'>,
   text: string,
   from: string,
   fromUserId?: string,
   kind: ActorKind = 'user',
-  parentId?: string,
   /** the people the text @mentions, read by the caller (server/canvas/canvasPeople.ts) */
   mentions?: ResolvedMentions,
 ): Promise<ElementComment | undefined> {
@@ -195,21 +180,21 @@ const postComment = atomic(async function postComment(
   /* @Doop, @brand, @a11y… — whichever resident agent is mentioned picks it
      up; a person's name (`@Brand Smith`) is not an agent's */
   const mentioned = mentionedRole(mentions?.roleText ?? clean, canvasRoster(canvasId))
-  const frame = 'frame' in anchor ? anchor.frame : undefined
   const posted: ElementComment = {
     id: nanoid(8),
     canvasId,
-    ...anchorFields(anchor),
+    ...place,
     from,
     ...(fromUserId ? { fromUserId } : {}),
     authorKind: kind,
     text: clean,
     at: Date.now(),
     ...(mentioned ? { forAgent: true, targetAgent: mentioned.name } : {}),
-    ...(parentId ? { parentId } : {}),
   }
   const [comment] = await change(() => persist.insertComment(posted))
   if (!comment) return undefined
+  const { frameId, parentId } = comment
+  const frame = frameId ? store.getFrame(frameId) : undefined
   const excerpt = clean.length > 80 ? clean.slice(0, 77) + '…' : clean
   const where = frame ? `in “${frame.name}”` : 'on the canvas'
   logActivity(
