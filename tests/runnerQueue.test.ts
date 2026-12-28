@@ -6,6 +6,7 @@ import { storedComments } from './support/persistStandIn.ts'
 vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 
 const actions = await import('../server/canvas/actions.ts')
+const persist = await import('../server/db/persist.ts')
 const { store } = await import('../server/canvas/store.ts')
 const { roleName, DEFAULT_ROLE_ID } = await import('../shared/agents.ts')
 const { canvasPages } = await import('../shared/pages.ts')
@@ -112,7 +113,7 @@ describe('feedback and comments', () => {
     const fb = (await actions.addTaskFeedback(canvasId, card.id, 'alice', 'more blue', 'alice'))!
     expect(fb.runner).toEqual(chatgpt)
     /* newer cards push the answered task out of the trimmed history */
-    const tasks = await actions.tasks(canvasId)
+    const tasks = await persist.readTasks(canvasId)
     tasks.splice(tasks.indexOf(card), 1)
     expect(await actions.nextWork(canvasId, DOOP)).toMatchObject({ payer: 'alice', runner: chatgpt })
   })
