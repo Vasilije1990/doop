@@ -130,8 +130,9 @@ change made in the database, only after a restart, and a table loaded at start g
 
 - **Problem:** the same, but a frame write reads them midway, where it cannot wait.
 - **Do:** hold what a canvas's workspace has with the canvas, read when it opens and again after a change, as its
-  folders are (`loadWorkspaceFolders`).
-- **Tests:** `workspaceLibrary`, `libraryPlan`, the font tests.
+  folders are (`loadWorkspaceFolders`). A canvas outside a workspace uses its owner's own fonts (`fontsForCanvas`):
+  hold those the same way.
+- **Tests:** `workspaceLibrary`, `libraryPlan`, the font tests, and one for the fonts of a personal canvas.
 
 ## Order
 
