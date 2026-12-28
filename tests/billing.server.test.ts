@@ -331,12 +331,12 @@ describe('a billing change is stored before it is answered', () => {
   const setSeats = (id: string, seats: number) => owner.put(`/api/workspaces/${id}/billing/seats`, { seats })
 
   /** A workspace with a live subscription, on Stripe and on file. */
-  async function subscribed(name: string, seats: number): Promise<{ id: string; subId: string }> {
+  async function subscribed(name: string, seats: number, status = 'active'): Promise<{ id: string; subId: string }> {
     const id = await workspace(name)
     const subId = `sub_${id}`
     const res = await subscriptionChanges(`evt_${id}`, 'customer.subscription.created', t0, {
       workspaceId: id,
-      status: 'active',
+      status,
       seats,
       subId,
     })
@@ -510,15 +510,25 @@ describe('a billing change is stored before it is answered', () => {
     expect(await billingRow(id)).toMatchObject({ status: 'active', subscription: 'sub_here' })
   })
 
-  it('ends the subscription of a workspace that is deleted, on Stripe and in the row that stays', async () => {
-    const { id, subId } = await subscribed('Deleted', 2)
-    expect((await owner.delete(`/api/workspaces/${id}`)).status).toBe(200)
-    expect(stripe.subscriptions.get(subId)?.status).toBe('canceled')
-    expect(await server.sql(`select status from stripe_subscriptions where id = '${subId}'`)).toEqual([
-      { status: 'canceled' },
-    ])
-    expect(await server.sql(`select id from workspace_subscriptions where workspace_id = '${id}'`)).toEqual([])
-  })
+  it.each([
+    ['live', 'active'],
+    ['not paid yet, next to a plan given by hand', 'incomplete'],
+  ])(
+    'ends the subscription of a workspace that is deleted, on Stripe and in the row that stays: %s',
+    async (_, status) => {
+      const { id, subId } = await subscribed('Deleted', 2, status)
+      if (status === 'incomplete')
+        await server.sql(
+          `insert into workspace_subscriptions (workspace_id, plan, created_at) values ('${id}', 'team', 1)`,
+        )
+      expect((await owner.delete(`/api/workspaces/${id}`)).status).toBe(200)
+      expect(stripe.subscriptions.get(subId)?.status).toBe('canceled')
+      expect(await server.sql(`select status from stripe_subscriptions where id = '${subId}'`)).toEqual([
+        { status: 'canceled' },
+      ])
+      expect(await server.sql(`select id from workspace_subscriptions where workspace_id = '${id}'`)).toEqual([])
+    },
+  )
 
   it('unlocks the workspace whose checkout the browser comes back from, and no other', async () => {
     const [id, other] = [await workspace('Back from checkout'), await workspace('Someone else’s session')]

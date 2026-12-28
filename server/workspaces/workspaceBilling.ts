@@ -218,12 +218,18 @@ async function cancelDuplicate(workspaceId: string, { row }: stripe.CurrentSubsc
 /** End what a workspace about to be deleted pays for: nobody should keep paying for a thing that no longer exists. */
 export async function endSubscriptions(workspaceId: string): Promise<void> {
   if (!stripe.billingEnabled()) return
-  const subscriptionId = (await readBilling(workspaceId))?.stripeSubscriptionId
-  if (!subscriptionId) return
-  await stripe.cancelSubscription(subscriptionId)
-  /* its row outlives the workspace, and no event finds it then */
+  /* every one of them, not only the one that counts: one not paid yet could still be */
+  const theirs = await db
+    .select({ id: t.stripeSubscriptions.id })
+    .from(t.workspaceSubscriptions)
+    .innerJoin(t.stripeSubscriptions, itsStripeSubscription)
+    .where(eq(t.workspaceSubscriptions.workspaceId, workspaceId))
+  const ids = theirs.map((row) => row.id)
+  if (!ids.length) return
+  for (const id of ids) await stripe.cancelSubscription(id)
+  /* the rows outlive the workspace, and no event finds them then */
   await changeBilling(workspaceId, (tx) =>
-    tx.update(t.stripeSubscriptions).set({ status: 'canceled' }).where(eq(t.stripeSubscriptions.id, subscriptionId)),
+    tx.update(t.stripeSubscriptions).set({ status: 'canceled' }).where(inArray(t.stripeSubscriptions.id, ids)),
   )
 }
 
