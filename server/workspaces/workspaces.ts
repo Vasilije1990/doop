@@ -5,11 +5,10 @@ import { provided, refuse, routesOn, signedIn } from '../http/apiRoute.ts'
 import { and, eq, inArray, isNotNull, or } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from '../db/index.ts'
-import * as writes from '../db/writes/lifecycle.ts'
 import * as t from '../db/schema.ts'
 import * as authSchema from '../db/authSchema.ts'
 import { store } from '../canvas/store.ts'
-import { afterCommit, checkpoint, recordUndo } from '../db/writes/journal.ts'
+import { afterCommit, checkpoint, keep } from '../db/writes/journal.ts'
 import { revokeActorAccess } from '../canvas/actor/actorFrames.ts'
 import * as billing from './billing.ts'
 import { mailerConfigured, sendMail } from '../ops/mailer.ts'
@@ -92,13 +91,6 @@ const records = new Map<string, WorkspaceRecord>()
 const members = new Map<string, Map<string, Membership>>()
 
 const ORIGIN = env.BETTER_AUTH_URL
-
-/* a write that changes nothing of who may open what (a name, a library or personal-canvas
-   policy), written through and not awaited; access writes (`accessWrite`) and billing's
-   (`changeBilling`) are awaited */
-function swallow(p: Promise<unknown>) {
-  writes.swallow(p, 'workspaces.write')
-}
 
 export async function hydrateWorkspaces(): Promise<void> {
   const [rows, memberRows] = await Promise.all([db.select().from(t.workspaces), db.select().from(t.workspaceMembers)])
@@ -318,27 +310,27 @@ async function createWorkspace(name: string, ownerId: string): Promise<Workspace
   return ws
 }
 
-function renameWorkspace(id: string, name: string): WorkspaceRecord | undefined {
-  const ws = records.get(id)
-  if (!ws) return undefined
-  ws.name = name
-  ws.updatedAt = Date.now()
-  swallow(db.update(t.workspaces).set({ name, updatedAt: ws.updatedAt }).where(eq(t.workspaces.id, id)))
-  return ws
-}
+type Settings = Pick<WorkspaceRecord, 'name' | 'libraryPublish' | 'personalCanvases' | 'frameStatuses'>
 
-function setLibraryPublish(id: string, policy: LibraryPublishPolicy): WorkspaceRecord | undefined {
-  const ws = records.get(id)
-  if (!ws) return undefined
-  ws.libraryPublish = policy
-  ws.updatedAt = Date.now()
-  swallow(
+/** Store settings that decide nothing about who may open what (those go through `accessWrite`), and use them from
+ *  then on. Rejects with `NotSaved`, nothing changed, when Postgres does not take them. */
+async function storeSettings(ws: WorkspaceRecord, change: Partial<Settings>): Promise<void> {
+  const { libraryPublish, personalCanvases } = change
+  const updatedAt = Date.now()
+  keep()
+  await mustSave(
+    'workspaces.write',
     db
       .update(t.workspaces)
-      .set({ libraryPublish: policy === 'admins' ? 'admins' : null, updatedAt: ws.updatedAt })
-      .where(eq(t.workspaces.id, id)),
+      .set({
+        ...change,
+        libraryPublish: libraryPublish && (libraryPublish === 'admins' ? 'admins' : null),
+        personalCanvases: personalCanvases && (personalCanvases === 'off' ? 'off' : null),
+        updatedAt,
+      })
+      .where(eq(t.workspaces.id, ws.id)),
   )
-  return ws
+  Object.assign(ws, change, { updatedAt })
 }
 
 /* Who hears that a workspace's frame statuses changed: its open canvases,
@@ -352,19 +344,9 @@ export function onFrameStatusesChanged(listener: (workspaceId: string) => void) 
 /** Set the workspace's frame statuses, or go back to the defaults (null).
  *  Frames whose status is gone from the list read as the first status of
  *  their category (shared/frameStatuses.ts), so nothing is rewritten. */
-function setFrameStatuses(id: string, statuses: FrameStatus[] | null): WorkspaceRecord | undefined {
-  const ws = records.get(id)
-  if (!ws) return undefined
-  const before = { frameStatuses: ws.frameStatuses, updatedAt: ws.updatedAt }
-  ws.frameStatuses = statuses
-  ws.updatedAt = Date.now()
-  recordUndo(() => Object.assign(ws, before))
-  const updatedAt = ws.updatedAt
-  afterCommit(() => {
-    swallow(db.update(t.workspaces).set({ frameStatuses: statuses, updatedAt }).where(eq(t.workspaces.id, id)))
-    statusesChanged(id)
-  })
-  return ws
+async function setFrameStatuses(ws: WorkspaceRecord, frameStatuses: FrameStatus[] | null): Promise<void> {
+  await storeSettings(ws, { frameStatuses })
+  afterCommit(() => statusesChanged(ws.id))
 }
 
 /* Who hears that a canvas went private without a request on that canvas: the
@@ -438,27 +420,6 @@ async function setApprovals(id: string, policy: ApprovalPolicy): Promise<Workspa
   ws.approvals = policy
   ws.updatedAt = updatedAt
   folders.accessChanged(id)
-  return ws
-}
-
-/** Let the workspace's members keep personal canvases, or file every new one
- *  here. Canvases already in someone's personal space stay where they are. */
-function setPersonalCanvases(id: string, policy: PersonalCanvasPolicy): WorkspaceRecord | undefined {
-  const ws = records.get(id)
-  if (!ws) return undefined
-  const before = { personalCanvases: ws.personalCanvases, updatedAt: ws.updatedAt }
-  ws.personalCanvases = policy
-  ws.updatedAt = Date.now()
-  recordUndo(() => Object.assign(ws, before))
-  const updatedAt = ws.updatedAt
-  afterCommit(() =>
-    swallow(
-      db
-        .update(t.workspaces)
-        .set({ personalCanvases: policy === 'off' ? 'off' : null, updatedAt })
-        .where(eq(t.workspaces.id, id)),
-    ),
-  )
   return ws
 }
 
@@ -934,18 +895,23 @@ on('GET /api/workspaces/:id', workspace(), ({ workspace: ws, user }) => detailFo
 
 on('PATCH /api/workspaces/:id', workspace('admin'), async ({ workspace: ws, user, body }) => {
   const { name, libraryPublish, linkSharing, approvals, personalCanvases } = body
-  if (name) renameWorkspace(ws.id, name)
-  if (libraryPublish) setLibraryPublish(ws.id, libraryPublish)
+  /* one that is left out stays as it is */
+  if (name || libraryPublish || personalCanvases)
+    await storeSettings(ws, {
+      ...(name && { name }),
+      ...(libraryPublish && { libraryPublish }),
+      /* new canvases follow it; those already in someone's personal space stay there */
+      ...(personalCanvases && { personalCanvases }),
+    })
   /* stored whenever asked for, even when the server's copy already says so: access reads the
      database, which may say otherwise */
   if (linkSharing) await setLinkSharing(ws.id, linkSharing)
   if (approvals) await setApprovals(ws.id, approvals)
-  if (personalCanvases && personalCanvases !== ws.personalCanvases) setPersonalCanvases(ws.id, personalCanvases)
   return summaryFor(ws, user.id)
 })
 
-on('PUT /api/workspaces/:id/frame-statuses', workspace('admin'), ({ workspace: ws, user, body }) => {
-  setFrameStatuses(ws.id, body.statuses)
+on('PUT /api/workspaces/:id/frame-statuses', workspace('admin'), async ({ workspace: ws, user, body }) => {
+  await setFrameStatuses(ws, body.statuses)
   return summaryFor(ws, user.id)
 })
 

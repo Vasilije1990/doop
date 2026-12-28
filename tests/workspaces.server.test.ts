@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { DEFAULT_FRAME_STATUSES } from '../shared/frameStatuses.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
 /**
@@ -212,6 +213,33 @@ describe('workspaces (self-hosted, billing off)', () => {
     expect((await teammate.get(`/api/workspaces/${workspaceId}`)).status).toBe(404)
     const ownerId = (await (await owner.get('/api/me')).json()).id
     expect((await owner.delete(`/api/workspaces/${workspaceId}/members/${ownerId}`)).status).toBe(400)
+  })
+
+  it('says so and changes nothing when a setting is not stored', async () => {
+    const path = `/api/workspaces/${workspaceId}`
+    const statuses = DEFAULT_FRAME_STATUSES.map((status) => ({ ...status, name: `Our ${status.name}` }))
+    const change = { name: 'Never stored', libraryPublish: 'admins', personalCanvases: 'off' }
+    const row = () => server.sql(`select * from workspaces where id = '${workspaceId}'`)
+    const [detail, stored] = [await (await owner.get(path)).json(), await row()]
+
+    await server.sql(`alter table workspaces add constraint refused check (false) not valid`)
+    try {
+      for (const answer of [await owner.patch(path, change), await owner.put(`${path}/frame-statuses`, { statuses })]) {
+        expect(answer.status).toBe(503)
+        expect(await answer.json()).toMatchObject({ code: 'not_saved' })
+      }
+    } finally {
+      await server.sql(`alter table workspaces drop constraint refused`)
+    }
+    expect(await (await owner.get(path)).json()).toEqual(detail)
+    expect(await row()).toEqual(stored)
+
+    expect(await (await owner.patch(path, change)).json()).toMatchObject(change)
+    expect(await row()).toEqual([
+      expect.objectContaining({ name: 'Never stored', library_publish: 'admins', personal_canvases: 'off' }),
+    ])
+    const back = { name: detail.name, libraryPublish: 'everyone', personalCanvases: 'allowed' }
+    expect(await (await owner.patch(path, back)).json()).toMatchObject(back)
   })
 
   it('survives a restart', async () => {
