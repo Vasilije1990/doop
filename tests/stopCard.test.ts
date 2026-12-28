@@ -109,6 +109,28 @@ describe('a run whose card is stopped', () => {
     expect((await cardById('c1')).endedAt).toBeUndefined()
   })
 
+  it('drops the model turn when a person marks its cards done', async () => {
+    seed([card('c1'), card('c2')])
+    let signal: AbortSignal | undefined
+    const run = vi.fn(
+      (req: AgentTurnRequest) =>
+        new Promise((_, reject) => {
+          signal = req.signal
+          req.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+        }),
+    )
+    mocks.pickModel.mockResolvedValue({ provider: 'anthropic', label: 'Test', userId: 'ann', run })
+    const resident = await import('../server/agents/resident.ts')
+    resident.onFeedback(CANVAS)
+    await vi.waitUntil(() => !!signal)
+
+    await actions.completeCard(CANVAS, 'c1')
+    expect(signal!.aborted).toBe(false)
+    await actions.completeCard(CANVAS, 'c2')
+    expect(signal!.aborted).toBe(true)
+    expect(await cardById('c2')).not.toHaveProperty('failedAt')
+  })
+
   it('stays stopped when Retry lands before the stopped run has let go', async () => {
     seed([card('c1')])
     let started!: () => void
