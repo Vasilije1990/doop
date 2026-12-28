@@ -1198,21 +1198,26 @@ The realtime protocol is plain JSON over `/ws`, one room per canvas; its message
 
 ## Architecture
 
-The main entry points (the server has about 70 modules in all):
+Each area of the server has a folder, with its HTTP routes in a `routes/` folder inside:
 
 ```
 server/            Node 26 (runs the TypeScript directly) — one process on :4400
-  index.ts         Express REST API + ws rooms + presence + static serving (prod)
-  store.ts         In-memory canvas/frame state (hot path), write-through to the DB
-  db/              Drizzle schema + PGlite/Postgres connection + migrations
-  actions.ts       Shared mutations: broadcast + activity log + agent presence + streaming reveal
-  mcp.ts           MCP server (@modelcontextprotocol/sdk), stateless streamable HTTP at /mcp
-  guide.ts         The agent guide (get_guide) and the shared prototype/design doctrine
-  resident.ts      The built-in Doop Agent; agentModel.ts picks the credential a run uses
-  auth.ts          better-auth: email/password, SSO, Google/Microsoft/Apple, MCP OAuth
-  automations.ts   Scheduled and approval-triggered workflows
-  extensions.ts    Registry for the Linear and Slack integrations (server/integrations/linear, server/integrations/slack)
-  seed.ts          Demo canvas on first run
+  index.ts         Starts the server; app.ts mounts the routes, static serving (prod) included
+  canvas/          store.ts, in-memory canvas/frame state (hot path); actions.ts, the shared mutations:
+                   broadcast + activity log + agent presence + streaming reveal; frames/, components/, actor/
+  agents/          mcp.ts, the MCP server (@modelcontextprotocol/sdk), stateless streamable HTTP at /mcp;
+                   resident.ts, the built-in Doop Agent; guide.ts, the agent guide (get_guide)
+  models/          Model providers and connected accounts; agentModel.ts picks the credential a run uses
+  accounts/        auth.ts, better-auth: email/password, SSO, Google/Microsoft/Apple, MCP OAuth; agent keys
+  workspaces/      Members, folders, who may open a canvas, custom agents, skills, plans and billing
+  integrations/    GitHub, Slack, Linear, PostHog, Storybook and webhooks (extensions.ts lists the removable
+                   ones); automations.ts, scheduled and approval-triggered workflows
+  render/          Headless Chromium: screenshots, thumbnails, PDF and print export
+  imports/         Website import and design sync
+  assets/          Uploads, storage, images, icons and fonts
+  realtime/        ws rooms + presence
+  db/              Drizzle schema + PGlite/Postgres connection + migrations + the writes behind each commit
+  http/  ops/  lib/  Middleware; error reports, mail and watchdogs; small helpers
 shared/            Types and logic shared by server and client (ws protocol, prototypes, pages)
 src/               React + Vite + zustand client on :4300
   pages/           Route-level screens (Home, CanvasPage, Settings, Automations…)

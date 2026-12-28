@@ -81,7 +81,26 @@ flowchart TB
 [Bootstrap](../../server/bootstrap.ts) loads the state needed before the first request.
 [Service wiring](../../server/wiring.ts) connects canvas writes, persistence and room broadcasts.
 
-- Add HTTP handlers in [routes](../../server/routes/) and register them in [app.ts](../../server/app.ts).
+Everything else is in a folder of its area:
+
+| Folder          | What is in it                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------- |
+| `canvas/`       | The in-memory store, every write to a canvas, and its `frames/`, `components/` and `actor/`       |
+| `agents/`       | The MCP server, the Doop Agent, and the tools and guide both share                                |
+| `models/`       | Model providers, connected model accounts, agents that run on a person's desktop                  |
+| `integrations/` | GitHub, Slack, Linear, PostHog, Storybook, Meta, webhooks, automations, live activities           |
+| `accounts/`     | Sign-in, OAuth for MCP clients, agent keys, onboarding, instance admin                            |
+| `workspaces/`   | Members, folders, canvas access, custom agents, skills, plans, billing and allowance              |
+| `render/`       | Headless Chromium: frame images, screenshots, thumbnails, PDF and print export                    |
+| `imports/`      | Website import and design sync                                                                    |
+| `assets/`       | Uploads and object storage, images, icons, fonts                                                  |
+| `realtime/`     | The WebSocket room: joining, presence, broadcasts                                                 |
+| `db/`           | Schema, migrations, and how writes reach Postgres (`writes/`, with the journal of each operation) |
+| `http/`         | What every route shares: middleware, body validation, rate limits, static files                   |
+| `ops/`          | Error reports, analytics, mail, secrets at rest, watchdogs, health checks                         |
+| `lib/`          | Small helpers with no area of their own                                                           |
+
+- Add HTTP handlers in the `routes/` folder of their area and register them in [app.ts](../../server/app.ts).
   Registration order matters. Webhooks that need raw bytes run before the JSON parser. Signed-in API routes
   follow the [session check](../../server/http/middleware/session.ts). Canvas routes also use
   [loading](../../server/http/middleware/canvasLoading.ts) and [role checks](../../server/http/middleware/canvasAccess.ts).

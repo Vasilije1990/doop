@@ -24,7 +24,7 @@ page: [INDEX.md](INDEX.md).
 
 - A canvas's design (frame HTML, components, tokens) is kept by its backend, `CanvasBackend` in
   `server/canvas/canvasBackend.ts`: `postgresBackend` (`server/canvas/postgresBackend.ts`) or `actorBackend`
-  (`server/canvas/actor/actorBackend.ts`, over the `server/actor*.ts` modules). Both are here to stay: Postgres is what
+  (`server/canvas/actor/actorBackend.ts`, over the rest of `server/canvas/actor/`). Both are here to stay: Postgres is what
   self-hosting runs on. `server/db/persist.ts` hands every save, copy and deletion to the backend, and `server/canvas/store.ts`
   every load, and neither asks which one it is. persist.ts keeps what is the same for both: the canvas row, the queue of
   frame rows, versions, history. The store keeps the canvas in memory and decides when a page or a canvas is read and

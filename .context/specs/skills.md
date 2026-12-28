@@ -86,7 +86,7 @@ any canvas, with any agent.
 
 `GET /`, `POST /`, `PATCH /:handle`, `DELETE /:handle`, `?workspace=<id>` for a workspace's
 skills (members only), without it the signed-in person's own. Same membership check, error
-shape and 400/403/500 messages as `customAgentRoutes.ts`. Any workspace member may change them,
+shape and 400/403/500 messages as `routes/customAgents.ts`. Any workspace member may change them,
 as with custom agents. No realtime broadcast: the `/` menu reads the list again for each new `/`.
 
 ## The run (`server/agents/resident.ts`)

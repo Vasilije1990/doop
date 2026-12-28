@@ -14,7 +14,7 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY shared/geminiCloud.ts ./shared/
-COPY server/models/geminiCloudRuns.ts server/models/geminiCloudWorker.ts server/models/geminiCloudWorkerMain.ts ./server/
+COPY server/models/geminiCloudRuns.ts server/models/geminiCloudWorker.ts server/models/geminiCloudWorkerMain.ts ./server/models/
 USER node
 ENV PORT=4401
 EXPOSE 4401

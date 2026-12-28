@@ -41,8 +41,8 @@ Two branches that are not merged change the same code (read on 2026-12-25):
   decisions, tasks, feedback, tokens, guidelines, library listings, activity and the canvas row. That is all of D and
   the first rule for B and C. The lists in memory stay, so B and C are then only about reading from Postgres. If that
   branch is not merged, B, C and D stand as written.
-- `kgoedecke/api-contract` rewrites the routes in `folderRoutes.ts` and `workspaces.ts`. E changes `folderRoutes.ts` as
-  little as it can; F waits for the branch.
+- `kgoedecke/api-contract` rewrites the routes in `workspaces/routes/folders.ts` and `workspaces/workspaces.ts`. E changes the
+  first as little as it can; F waits for the branch.
 
 ## Packages
 
