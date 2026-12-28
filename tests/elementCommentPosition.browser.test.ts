@@ -92,8 +92,9 @@ describe.skipIf(!findBrowserPath())('element comment pin placement', () => {
     await expect.poll(position).toEqual({ x: 110, y: 50 })
   })
 
-  it('follows its element when images load, asked about once for those that load together', async () => {
-    const images = '<img style="display:block">'.repeat(20)
+  /** the element below images that are still to load: the frame's document */
+  async function belowImages(count: number) {
+    const images = '<img style="display:block">'.repeat(count)
     const target = '<div data-doop-id="aaaaaa" style="width:200px;height:100px">Target</div>'
     await page.evaluate(
       (frame) => {
@@ -105,6 +106,11 @@ describe.skipIf(!findBrowserPath())('element comment pin placement', () => {
     const design = (await (await page.$('iframe'))!.contentFrame())!
     await design.waitForSelector('img')
     await frameBarrier(page)
+    return design
+  }
+
+  it('follows its element when images load, asked about once for those that load together', async () => {
+    const design = await belowImages(20)
     await design.evaluate(() => {
       window.asked = 0
       window.addEventListener('message', ({ data }) => {
@@ -119,5 +125,15 @@ describe.skipIf(!findBrowserPath())('element comment pin placement', () => {
     await expect.poll(position).toEqual({ x: 0, y: 200 })
     await frameBarrier(page)
     expect(await design.evaluate(() => window.asked)).toBe(1)
+  })
+
+  it('follows its element while images keep loading', async () => {
+    const design = await belowImages(1)
+    await design.evaluate(() => {
+      const image = document.images[0]!
+      image.style.height = '10px'
+      setInterval(() => image.dispatchEvent(new Event('load')), 20)
+    })
+    await expect.poll(position).toEqual({ x: 0, y: 10 })
   })
 })

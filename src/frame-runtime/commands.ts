@@ -60,19 +60,25 @@ import { DOOP_ATTR } from '../../shared/doopAttrs'
 import { elementPath } from '../../shared/elementPath'
 
 const LOADS_SETTLE_MS = 100
-let loadTimer = 0
+const LOADS_MAX_WAIT_MS = 500
+let settledTimer = 0
+let overdueTimer = 0
 
 /** the document's look changed: the editor refreshes what it measured */
 function notifyFrameUpdated(): void {
-  clearTimeout(loadTimer)
+  clearTimeout(settledTimer)
+  clearTimeout(overdueTimer)
+  overdueTimer = 0
   postToEditor({ type: 'doop:frame-updated' })
 }
 
 /* The editor then asks about every element it outlines or pins, so a page of
-   images that come in one after the other is told of once. */
+   images that come in one after the other is told of once, and one that never
+   stops loading them twice a second. */
 function notifyLoaded(): void {
-  clearTimeout(loadTimer)
-  loadTimer = setTimeout(notifyFrameUpdated, LOADS_SETTLE_MS)
+  clearTimeout(settledTimer)
+  settledTimer = setTimeout(notifyFrameUpdated, LOADS_SETTLE_MS)
+  overdueTimer ||= setTimeout(notifyFrameUpdated, LOADS_MAX_WAIT_MS)
 }
 
 export function installFrameUpdates(): void {
