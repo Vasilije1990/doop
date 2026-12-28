@@ -10,8 +10,7 @@ CREATE TABLE "stripe_subscriptions" (
 	"interval" text,
 	"quantity" integer NOT NULL,
 	"current_period_end" bigint,
-	"cancel_at_period_end" boolean DEFAULT false NOT NULL,
-	"synced_at" bigint NOT NULL
+	"cancel_at_period_end" boolean DEFAULT false NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "workspace_subscriptions" (
@@ -31,10 +30,10 @@ CREATE UNIQUE INDEX "workspace_subscriptions_stripe_idx" ON "workspace_subscript
 INSERT INTO "stripe_customers" ("workspace_id", "stripe_id", "created_at")
 SELECT "id", "stripe_customer_id", "updated_at" FROM "workspaces" WHERE "stripe_customer_id" IS NOT NULL;--> statement-breakpoint
 -- 'inactive' stood for a subscription nothing was paid for yet, which Stripe calls 'incomplete'.
-INSERT INTO "stripe_subscriptions" ("id", "status", "interval", "quantity", "current_period_end", "cancel_at_period_end", "synced_at")
+INSERT INTO "stripe_subscriptions" ("id", "status", "interval", "quantity", "current_period_end", "cancel_at_period_end")
 SELECT DISTINCT ON ("stripe_subscription_id") "stripe_subscription_id",
 	CASE "status" WHEN 'inactive' THEN 'incomplete' ELSE "status" END,
-	"interval", "seats", "current_period_end", "cancel_at_period_end", "updated_at"
+	"interval", "seats", "current_period_end", "cancel_at_period_end"
 FROM "workspaces" WHERE "stripe_subscription_id" IS NOT NULL ORDER BY "stripe_subscription_id", "updated_at" DESC;--> statement-breakpoint
 -- A workspace that is live without a subscription was given its plan by hand, and keeps it.
 INSERT INTO "workspace_subscriptions" ("workspace_id", "plan", "stripe_subscription_id", "created_at")
