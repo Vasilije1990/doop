@@ -215,8 +215,9 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
   const actor = actions.resolveActor({ name: role.name, kind: 'agent' })
   /* claim this agent's open work — the UI flips to "picked up" instantly.
      Claiming happens before the try so an agent with nothing to do never
-     shows up in presence. Each claim is stored by itself: one that fails leaves its
-     work waiting, and the run goes on with the rest */
+     shows up in presence. Each claim is stored by itself. One that Postgres does not take is
+     tried again until it does (`unattended`): in an outage the run waits, since it could store
+     nothing either. After any other failure that work waits, and the run goes on with the rest */
   const claimed = await orNone(actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter))
   const allCards = await orNone(actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter))
   const comments = await orNone(actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter))

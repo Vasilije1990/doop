@@ -17,6 +17,7 @@ stubEnv('GLASSRAY_API_KEY', 'local-fixture')
 afterAll(unstubAllEnvs)
 const actions = await import('../server/canvas/actions.ts')
 const { onFeedback } = await import('../server/agents/resident.ts')
+const persist = await import('../server/db/persist.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 const agent = roleName(DEFAULT_ROLE_ID)
 
@@ -111,14 +112,28 @@ it('reports tool failures from a stopped card without inventing a correction', a
   )
 })
 
-it('works what it claimed when another claim fails, and leaves that work waiting', async () => {
+const waiting = (canvasId: string): TaskFeedback => ({
+  ...{ id: 'waiting', taskId: 'task', canvasId, agentName: agent, targetAgent: agent },
+  ...{ from: 'Ann', fromUserId: 'ann', text: 'Darker', at: 1000 },
+})
+
+it('tries a claim again that the database did not take, and runs once it is stored', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
-  const canvasId = 'half-claimed-run'
-  const said = { agentName: agent, targetAgent: agent, from: 'Ann', fromUserId: 'ann', text: 'Darker', at: 1000 }
-  const claim = vi.spyOn(actions, 'takeAgentCommentsFor').mockRejectedValueOnce(new Error('database unavailable'))
+  const write = vi.spyOn(persist, 'changeFeedback').mockRejectedValueOnce(new Error('database unavailable'))
+  const run = vi.fn(async (_req: LocalHarnessRequest) => ({ success: false, text: 'Fixture failure' }))
+  start('refused-claim', [], [waiting('refused-claim')], run)
+  await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1))
+  expect(run).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(storedFeedback[0]?.failedAt).toBeDefined(), 5_000)
+  expect(run).toHaveBeenCalledTimes(1)
+  expect(run.mock.calls[0]?.[0].prompt).toContain('Darker')
+})
+
+it('works what it claimed when it cannot look for the rest', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(actions, 'takeAgentCommentsFor').mockRejectedValueOnce(new Error('connection reset'))
   const run = vi.fn(async () => ({ success: false, text: 'Fixture failure' }))
-  start(canvasId, [], [{ ...said, id: 'claimed', taskId: 'task', canvasId }], run)
+  start('half-claimed-run', [], [waiting('half-claimed-run')], run)
   await vi.waitFor(() => expect(storedFeedback[0]?.failedAt).toBeDefined())
   expect(run).toHaveBeenCalledTimes(1)
-  claim.mockRestore()
 })

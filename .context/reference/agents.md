@@ -116,8 +116,8 @@ page: [INDEX.md](INDEX.md).
   task or card. It is never in memory: a joining room reads the newest 100 (`persist.readFeedback`), and an agent's write
   or run what waits for it (`readWaitingFeedback`). A change is stored before it is answered or told (`storeNow` in
   `effects.ts`, as for comments), and a claim is one `UPDATE … WHERE`, so one agent gets it. A tool call whose write is
-  done answers also when the claim fails (`claimAfterWrite`), and a resident run goes on with what it could claim: the
-  feedback waits for the next call or run. Tests: `taskFeedback.test.ts`, `mcpReadOnlyFeedback.test.ts`,
+  done answers also when the claim fails (`claimAfterWrite`): the feedback waits for the next call. A resident run tries a
+  claim again while Postgres does not take it, and starts once it does. Tests: `taskFeedback.test.ts`, `mcpReadOnlyFeedback.test.ts`,
   `residentSignalRuns.test.ts`.
 
 - Outside agents lose their live status after a minute of silence. A frame edit by the same account and
