@@ -17,6 +17,7 @@ import { browserEditSettingsFor } from './actorDryRun.ts'
 import { browserCommit, deliver, recover } from './actorHost.ts'
 import { appliedRevision } from './actorWriters.ts'
 import { isActorCanvas } from './actorFrames.ts'
+import { stand } from './journal.ts'
 import { store } from './store.ts'
 
 /**
@@ -100,6 +101,7 @@ export async function editThroughActor(
   }
   const settings = browserEditSettingsFor(canvas)
   const deadline = Date.now() + throughLimits.ms
+  stand()
   const result = await within(deadline, canvasId, (left) => browserEditOf(canvasId, request, settings, left))
   const { reply, event } = result
   if (reply.type === 'error') {
