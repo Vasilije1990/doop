@@ -1,7 +1,9 @@
 import { findInComparable } from './attrAngles.ts'
-import { compactDocument, type EngineContext } from './componentEngine.ts'
+import { compactDocument, hostParsers, type EngineContext } from './componentEngine.ts'
 import type { ComponentDef, ComponentIssue } from './components.ts'
 import { withTokenBlock, type DesignToken } from './designTokens.ts'
+import { editElement, type ElementChange, type ElementLeft } from './elementEdit.ts'
+import { isElementId } from './elementId.ts'
 import { decodeEscapedHtml, looksEscapedHtml } from './escapedHtml.ts'
 import { withFontFaces, type CustomFont } from './fonts.ts'
 import { hostIconLinks } from './hostedIcons.ts'
@@ -16,13 +18,13 @@ import { withWebFontLinks } from './webFonts.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 
 /**
- * The frame HTML commands of the canvas write entry (server/canvasWrites.ts: `create-frame`,
- * `write-frame`, `edit-frame-html`), as every host that keeps a canvas runs them over a store:
- * what the command reads, the order it checks things in, and the frame it leaves. A canvas actor
- * runs them over its rows (actors/actorCommandStore.ts), the server over its memory
- * (server/actions/frames.ts).
+ * The frame HTML commands of the canvas write entry (server/canvas/canvasWrites.ts: `create-frame`,
+ * `write-frame`, `edit-frame-html`, `edit-element`), as every host that keeps a canvas runs them over a
+ * store: what the command reads, the order it checks things in, and the frame it leaves. A canvas
+ * actor runs them over its rows (actors/actorCommandStore.ts), the server over its memory
+ * (server/canvas/actions/frames.ts).
  *
- * A large document the server works out on a worker first (server/frameChange/editFrame.ts), from
+ * A large document the server works out on a worker first (server/canvas/frames/frameChange/editFrame.ts), from
  * the pieces this is made of: the forms an edit is matched in (`frameForms`, `matchFrameEdit`),
  * what a surface counts as already in a frame (`heldText`), what the canvas supplies to a written
  * document (`withCanvasSupplies`) and the prepared document itself (`prepareFrameDocument`,
@@ -164,7 +166,7 @@ export interface NewFrameFields {
 /** The frame HTML commands, as a host that keeps the canvas takes them. `by` is the writer's
  *  name, and `agent` says that it is one (an older server names only its surface); `inline` is
  *  the surface an agent's write came through, which refuses inline data; `keepInline` a document
- *  whose inline data stays: one a person's editor sent (server/frameAssets.ts `keep`), or one
+ *  whose inline data stays: one a person's editor sent (server/canvas/frames/frameAssets.ts `keep`), or one
  *  checked before.
  *  `create-frame` carries the id the server minted for the frame. */
 export type FrameHtmlCommand =
@@ -198,6 +200,7 @@ export type FrameHtmlCommand =
       agent?: boolean
       inline: Surface
     }
+  | ({ type: 'edit-element'; frameId: string; by: string; agent?: boolean } & ElementChange)
 
 /** What a frame HTML command reads and writes of one canvas: the write pipeline's store, and
  *  the frames' fields and open streams, the canvas's pages and what it supplies. Synchronous, as the
@@ -267,6 +270,10 @@ export type FrameCommandOutcome =
   /** the HTML adds inline data the frame did not hold, for the caller to word for its surface */
   | { ok: false; inline: InlineData[] }
   | { ok: false; problem: Exclude<FrameEdit, { html: string }> }
+  | { ok: false; element: ElementRefusal }
+
+/** Why an element edit was refused. */
+export type ElementRefusal = Exclude<ElementLeft, 'same'>
 
 /** A command that is not one of these, or not of its shape: refused before anything runs. */
 export class InvalidCommandError extends Error {
@@ -298,7 +305,7 @@ export function runFrameCommand(
   checkFrameHtmlCommand(command)
   if (command.type === 'create-frame') return createFrame(store, command, now)
   if (command.type === 'write-frame') return writeFrame(store, command, now)
-  return editFrameHtml(store, command, now)
+  return command.type === 'edit-element' ? changeElement(store, command, now) : editFrameHtml(store, command, now)
 }
 
 function createFrame(
@@ -358,6 +365,22 @@ function editFrameHtml(
   return applyWrite(store, before, { html: edit.html }, by, now, { refuseUnclosed })
 }
 
+/** An element that reads as asked already is a save sent twice: nothing is written. */
+function changeElement(
+  store: FrameCommandStore,
+  command: Extract<FrameHtmlCommand, { type: 'edit-element' }>,
+  now: () => number,
+): FrameCommandOutcome {
+  const { frameId, by } = command
+  const before = store.frame(frameId)
+  const held = before && store.readHtml(frameId)
+  if (!before || held === undefined) return { ok: false, missing: true }
+  const refuseUnclosed = refusesUnclosed(store, command, now())
+  const edit = editElement(held, command, hostParsers)
+  if (edit.ok) return applyWrite(store, before, { html: edit.html }, by, now, { refuseUnclosed })
+  return edit.left === 'same' ? { ...EMPTY, ok: true, frame: before, stored: null } : { ok: false, element: edit.left }
+}
+
 const STREAM_IDLE_MS = 30_000
 
 /** Has this stream gone so long without a chunk that none will come: its agent died, or never sent the last one? */
@@ -368,22 +391,28 @@ export function isAbandoned({ lastActivity }: { lastActivity: number }, now: num
 /** Whether this write of a frame's document is refused, rather than saved with a note, when it leaves a
  *  `<doop-use>` open: an agent's whole write. A frame mid-stream holds its stream's waiting tags:
  *  the streaming agent's own edit of it is not whole (its next chunks close them), another
- *  agent's is refused outright unless it replaces the design (set_frame_html). An abandoned stream
- *  holds nobody up, but the tags it left are not this agent's to answer for: the refusal names it
- *  (`abandoned`), and the write entry settles it and sends the write again (server/canvasWrites.ts). */
+ *  agent's is refused outright unless it replaces the design (set_frame_html), waiting tags and all.
+ *  An abandoned stream holds nobody up, but the tags it left are not this agent's to answer for: the
+ *  refusal names it (`abandoned`), and the write entry settles it and sends the write again
+ *  (server/canvas/canvasWrites.ts). */
 export function refusesUnclosed(
   store: Pick<FrameCommandStore, 'stream'>,
-  { frameId, by, inline, agent = inline !== undefined }: Pick<FrameHtmlCommand, 'frameId' | 'by' | 'agent' | 'inline'>,
+  {
+    frameId,
+    by,
+    inline,
+    agent = inline !== undefined,
+  }: { frameId: string; by: string; agent?: boolean; inline?: Surface },
   now: number,
   replace = false,
 ): boolean {
   if (!agent) return false
+  if (replace) return true
   const stream = store.stream(frameId)
   if (!stream) return true
   const streamer = stream.actor.name
   const refusal = `Refused, nothing was written: ${streamer} is streaming this frame. Wait for its stream to finish, or replace the whole design with set_frame_html.`
   if (isAbandoned(stream, now)) throw new WriteRefusedError(refusal, { frameId, lastActivity: stream.lastActivity })
-  if (replace) return true
   if (streamer === by) return false
   throw new WriteRefusedError(refusal)
 }
@@ -554,6 +583,13 @@ export function checkFrameHtmlCommand(command: unknown): asserts command is Fram
     if (typeof command.find !== 'string' || !command.find) throw new InvalidCommandError('find is empty')
     if (typeof command.replace !== 'string') throw new InvalidCommandError('replace is not a string')
     if (command.inline === undefined) throw new InvalidCommandError('edit-frame-html names no surface')
+    return
+  }
+  if (command.type === 'edit-element') {
+    if (!isElementId(command.element)) throw new InvalidCommandError('element is not an element id')
+    if (typeof command.html !== 'string') throw new InvalidCommandError('html is not a string')
+    if (command.was !== undefined && typeof command.was !== 'string')
+      throw new InvalidCommandError('was is not a string')
     return
   }
   throw new InvalidCommandError(`unknown type ${String(command.type)}`)

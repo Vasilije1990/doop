@@ -80,7 +80,7 @@ export class ActorTokenStore extends ActorCommandStore implements TokenStore {
     return { tokens: this.state.tokens, themes: this.state.themes, fonts: this.commandSettings.fonts }
   }
 
-  /** No themes is no row, as the server's content flush leaves it (server/actorContent.ts). */
+  /** No themes is no row, as the server's content flush leaves it (server/canvas/actor/actorContent.ts). */
   keepTokens(tokens: readonly DesignToken[], themes: readonly string[]): void {
     const changes = tokenChanges(this.state, { tokens, themes })
     for (const name of changes.removed) deleteTokenRow(this.db, name)

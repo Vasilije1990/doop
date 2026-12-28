@@ -32,11 +32,11 @@ import { WEB_FONTS } from './webFonts.ts'
 import { DOOP_ATTR } from './doopAttrs.ts'
 
 /**
- * The design token commands of the canvas write entry (server/canvasWrites.ts:
+ * The design token commands of the canvas write entry (server/canvas/canvasWrites.ts:
  * `create-tokens`, `set-tokens`, `set-token-themes`), over a store any host that keeps a
  * canvas implements: what each command checks, in which order, what the canvas's tokens and
  * themes become (shared/tokenState.ts) and which frames it restyles. The server runs them over
- * its memory (server/actions/tokens.ts, which tells the room and the activity feed), a canvas
+ * its memory (server/canvas/actions/tokens.ts, which tells the room and the activity feed), a canvas
  * actor over its rows (actors/actorTokenStore.ts).
  *
  * A token's value is not in a frame where frames are stored lean (it is composed in where
@@ -223,7 +223,7 @@ function renamedHtml(html: string, renames: readonly RenameStep[]): string {
  * the components' stylesheets and what the canvas supplies (`composeWithSupplies`), and brought
  * to its stored form (`storedForm`); a frame still holding blocks from before lean storage is
  * unchanged when its source is (`sameSource`). The same rule as every server write's
- * (server/frameCompose.ts).
+ * (server/canvas/frames/frameCompose.ts).
  */
 export function restyledHtml(html: string, renames: readonly RenameStep[], source: RestyleSource): string | null {
   const { components, supplies, leanFrames } = source

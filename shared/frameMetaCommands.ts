@@ -17,6 +17,7 @@ import {
   checkCommandObject,
   InvalidCommandError,
   isRecord,
+  type ElementRefusal,
   type FrameCommandOutcome,
   type FrameCommandStore,
   type FrameFields,
@@ -35,16 +36,16 @@ import { MAX_STACK_WRITES, stackOf, type StackWrite } from './frameStack.ts'
 import { namesFrame, opensFrame, remapFrameTargets } from './prototype.ts'
 
 /**
- * The frame commands of the canvas write entry (server/canvasWrites.ts) beyond writing a
+ * The frame commands of the canvas write entry (server/canvas/canvasWrites.ts) beyond writing a
  * frame's HTML: its metadata (`frame-meta`), places in the stack (`restack-frames`), sign-off
  * (`set-approval`, `agent-approval`), deletion (`delete-frame`), a recorded version put back
  * (`restore-version`), element ids stamped in (`stamp-element-id`, `stamp-element-ids`) and the
  * frames of a page copied onto a new page (`copy-frames`), as every host that keeps a canvas runs
  * them over a store: a canvas actor over its rows (actors/actorCommandStore.ts), the server over
- * its memory (server/actions/frameDetails.ts). shared/frameCommands.ts holds the HTML commands.
+ * its memory (server/canvas/actions/frameDetails.ts). shared/frameCommands.ts holds the HTML commands.
  *
  * The server runs the commands about a frame's details here (`FrameDetailsCommand`). A restore
- * and a page copy it runs as its own (server/actions/restore.ts, `store.copyPage`), which the
+ * and a page copy it runs as its own (server/canvas/actions/restore.ts, `store.copyPage`), which the
  * parity tests (tests/actorFrameMetaCommands.test.ts) hold against these.
  *
  * What only the server knows travels in the command: whether an agent is streaming into the
@@ -95,6 +96,7 @@ export type FrameMetaCommand =
       like?: string
       streaming: boolean
       elementId?: string
+      ifUpdatedAt?: number
     }
   /** at most `MAX_STAMPS_PER_WRITE` selectors, `ids` one per selector */
   | { type: 'stamp-element-ids'; frameId: string; selectors: string[]; streaming: boolean; ids?: string[] }
@@ -204,7 +206,7 @@ export type FrameMetaOutcome =
   | { ok: false; exists: true }
 
 /** Why a frame command wrote nothing: one shape for all of them, as a canvas actor answers it and
- *  the caller's answer is made from it (server/writeAnswers.ts). */
+ *  the caller's answer is made from it (server/canvas/writeAnswers.ts). */
 type FrameCommandRefusal =
   | { kind: 'missing' }
   | { kind: 'exists' }
@@ -213,6 +215,7 @@ type FrameCommandRefusal =
   | { kind: 'ambiguous'; count: number }
   | { kind: 'not_found' }
   | { kind: 'supplied' }
+  | { kind: 'element'; left: ElementRefusal }
   | { kind: 'streaming' }
   | { kind: 'unresolved' }
   | FrameMetaRefusal
@@ -225,6 +228,7 @@ export function refusalOf(outcome: Exclude<FrameCommandOutcome | FrameMetaOutcom
   if ('unresolved' in outcome) return { kind: 'unresolved' }
   if ('exists' in outcome) return { kind: 'exists' }
   if ('missing' in outcome) return { kind: 'missing' }
+  if ('element' in outcome) return { kind: 'element', left: outcome.element }
   const { problem } = outcome
   return problem.problem === 'ambiguous' ? { kind: 'ambiguous', count: problem.count } : { kind: problem.problem }
 }
@@ -303,7 +307,7 @@ function restack(store: FrameDetailsStore, command: Of<'restack-frames'>, now: (
 }
 
 /** The version check the entry makes before a command with `ifUpdatedAt` runs
- *  (server/canvasWrites.ts `checkCommand`), then the frame. */
+ *  (server/canvas/canvasWrites.ts `checkCommand`), then the frame. */
 function current(
   store: FrameDetailsStore,
   frameId: string,
@@ -437,17 +441,16 @@ function atRest(html: string, defs: readonly ComponentDef[]): string {
 }
 
 /** What a single stamp looks for in the frame and writes there. */
-export function stampRequestOf({ selector, like, elementId }: Of<'stamp-element-id'>): StampRequest {
-  return { selector: selector.slice(0, MAX_ELEMENT_SELECTOR_CHARS), like, id: elementId }
+export function stampRequestOf({ selector, like, elementId: id }: Of<'stamp-element-id'>): StampRequest {
+  return { selector, like, id }
 }
 
 /** The id the element carries, else one stamped in. */
 function stampOne(store: FrameDetailsStore, command: Of<'stamp-element-id'>): FrameMetaOutcome {
-  const { frameId, streaming } = command
-  const before = store.frame(frameId)
-  if (!before) return { ok: false, missing: true }
-  if (streaming) return { ok: false, streaming: true }
-  const stamped = store.stampElement(frameId, stampRequestOf(command))
+  const before = current(store, command.frameId, command.ifUpdatedAt)
+  if ('ok' in before) return before
+  if (command.streaming) return { ok: false, streaming: true }
+  const stamped = store.stampElement(before.id, stampRequestOf(command))
   if (!stamped) return { ok: false, unresolved: true }
   return { ...stampedInto(store, before, stamped.html), elementId: stamped.id }
 }
