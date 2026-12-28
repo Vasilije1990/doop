@@ -149,6 +149,17 @@ describe('the default workspace', () => {
     expect(mine.find((ws) => ws.id === workspaceId)?.role).toBe('member')
   })
 
+  it('lets people sign up when the workspace cannot be read', async () => {
+    const unlucky = new Client(server)
+    await server.sql('alter table workspaces rename to workspaces_away')
+    try {
+      await unlucky.signUp('unlucky@test.dev', 'Unlucky')
+    } finally {
+      await server.sql('alter table workspaces_away rename to workspaces')
+    }
+    expect((await (await unlucky.get('/api/workspaces')).json()).workspaces).toEqual([])
+  })
+
   it('leaves accounts that signed up before it alone', async () => {
     const { workspaces: mine } = (await (await mallory.get('/api/workspaces')).json()) as {
       workspaces: { id: string }[]

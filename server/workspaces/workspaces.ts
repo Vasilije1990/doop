@@ -366,20 +366,18 @@ async function deleteWorkspace(id: string): Promise<void> {
 
 /** A new account joins the instance's default workspace (Admin → Sign-in)
  *  as a member. Nothing to do without one, with one that cannot grow
- *  (billing), or for someone already in it. Called from sign-up and verification, which go on when
- *  the membership could not be stored: they are left out, as for an inactive workspace. */
-export async function joinDefaultWorkspace(userId: string, workspaceId: string | null): Promise<boolean> {
-  if (!workspaceId) return false
-  const ws = await getWorkspace(workspaceId)
-  if (!ws) return false
-  if (!(await workspaceActive(ws.id))) {
-    console.warn(`[workspaces] default workspace ${ws.name} is inactive — ${userId} not added`)
-    return false
+ *  (billing), or for someone already in it. Called from sign-up and verification, which go on
+ *  whatever fails here: they are left out, as for an inactive workspace. */
+export async function joinDefaultWorkspace(userId: string, workspaceId: string | null): Promise<void> {
+  if (!workspaceId) return
+  try {
+    const ws = await getWorkspace(workspaceId)
+    if (!ws) return
+    if (await workspaceActive(ws.id)) await addMember(ws.id, userId, 'member', ws.ownerId)
+    else console.warn(`[workspaces] default workspace ${ws.name} is inactive — ${userId} not added`)
+  } catch (error) {
+    console.error(`[workspaces] ${userId} could not join the default workspace ${workspaceId}`, error)
   }
-  return addMember(workspaceId, userId, 'member', ws.ownerId).catch((error: unknown) => {
-    console.error(`[workspaces] ${userId} could not join the default workspace ${ws.name}`, error)
-    return false
-  })
 }
 
 /* ---- invites for people without an account ---- */
