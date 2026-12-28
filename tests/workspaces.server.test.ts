@@ -238,6 +238,8 @@ describe('workspaces (self-hosted, billing off)', () => {
     expect(await row()).toEqual([
       expect.objectContaining({ name: 'Never stored', library_publish: 'admins', personal_canvases: 'off' }),
     ])
+    /* a name that is none is not taken for one, and leaves the rest as it was */
+    expect(await (await owner.patch(path, { name: '', approvals: 'editors' })).json()).toMatchObject(change)
     const back = { name: detail.name, libraryPublish: 'everyone', personalCanvases: 'allowed' }
     expect(await (await owner.patch(path, back)).json()).toMatchObject(back)
   })

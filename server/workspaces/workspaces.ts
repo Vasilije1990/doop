@@ -317,7 +317,9 @@ const settingsWrites = new WeakMap<WorkspaceRecord, Promise<void>>()
 /** Store settings that decide nothing about who may open what (those go through `accessWrite`), and use them from
  *  then on. Rejects with `NotSaved`, nothing changed, when Postgres does not take them. One at a time per workspace:
  *  two answered in the opposite order would leave the older value in memory. */
-function storeSettings(ws: WorkspaceRecord, change: Partial<Settings>): Promise<void> {
+function storeSettings(ws: WorkspaceRecord, settings: Partial<Settings>): Promise<void> {
+  /* what was left out stays as it is */
+  const change = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== undefined))
   const write = async () => {
     const updatedAt = Date.now()
     keep()
@@ -898,15 +900,8 @@ on('POST /api/workspaces', signedIn, async ({ user, body }) =>
 on('GET /api/workspaces/:id', workspace(), ({ workspace: ws, user }) => detailFor(ws, user.id))
 
 on('PATCH /api/workspaces/:id', workspace('admin'), async ({ workspace: ws, user, body }) => {
-  const { name, libraryPublish, linkSharing, approvals, personalCanvases } = body
-  /* one that is left out stays as it is */
-  if (name || libraryPublish || personalCanvases)
-    await storeSettings(ws, {
-      ...(name && { name }),
-      ...(libraryPublish && { libraryPublish }),
-      /* new canvases follow it; those already in someone's personal space stay there */
-      ...(personalCanvases && { personalCanvases }),
-    })
+  const { linkSharing, approvals, ...settings } = body
+  await storeSettings(ws, settings)
   /* stored whenever asked for, even when the server's copy already says so: access reads the
      database, which may say otherwise */
   if (linkSharing) await setLinkSharing(ws.id, linkSharing)
