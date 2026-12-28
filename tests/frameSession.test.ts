@@ -535,6 +535,23 @@ it('measures the watched elements again after every change, and forgets the othe
   expect(frame.all('doop:locate')).toHaveLength(2)
 })
 
+it('forgets where an element is once nobody watches it, but not while the pick changes around it', async () => {
+  const frame = open()
+  frame.boot()
+  frame.render()
+  const unwatch = frame.session.watch(['#a', '#b'])
+  await frame.locate(5, 1)
+  frame.session.note(element('#a'))
+  const kept: string[][] = []
+  frame.session.state.subscribe(({ boxes }) => kept.push(Object.keys(boxes).sort()))
+  unwatch()
+  const unwatchAll = frame.session.watch(['#a', '#c'])
+  await frame.locate(5, 1)
+  unwatchAll()
+  await Promise.resolve()
+  expect(kept).toEqual([['#a'], ['#a', '#c'], []])
+})
+
 it('asks for an element the canvas has just got in a document that has it, during a stream too', async () => {
   const { frame, chunk } = openStream()
   await chunk('one')

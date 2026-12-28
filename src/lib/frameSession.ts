@@ -363,15 +363,26 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     }
   }
 
+  /** The elements it matters where they are: the watched ones, and the text that is open. */
+  function watched() {
+    const { active } = state.getState()
+    return new Set([...watchers].flatMap((w) => w.selectors).concat(active ?? []))
+  }
+
+  /** Drop from `boxes` those of these elements that are not `watched`. */
+  function forget(selectors: readonly string[]) {
+    const { boxes } = state.getState()
+    const wanted = watched()
+    const unwanted = new Set(selectors.filter((selector) => selector in boxes && !wanted.has(selector)))
+    if (!unwanted.size) return
+    state.setState({ boxes: Object.fromEntries(Object.entries(boxes).filter(([selector]) => !unwanted.has(selector))) })
+  }
+
   /** The document may have moved its elements: measure the watched ones again, and forget the others. */
   function measure() {
     undecided = false
-    const { boxes, active } = state.getState()
-    const watched = new Set([...watchers].flatMap((w) => w.selectors))
-    if (active) watched.add(active)
-    if (Object.keys(boxes).some((selector) => !watched.has(selector)))
-      state.setState({ boxes: Object.fromEntries(Object.entries(boxes).filter(([selector]) => watched.has(selector))) })
-    for (const selector of watched) void locate(selector, true)
+    forget(Object.keys(state.getState().boxes))
+    for (const selector of watched()) void locate(selector, true)
   }
 
   /** Keep where these elements are in `boxes`, through every change of the document; `located`
@@ -384,6 +395,8 @@ export function createFrameSession(frameId: string, host: FrameHost) {
     if (win) for (const selector of selectors) void locate(selector, false)
     return () => {
       watchers.delete(watcher)
+      /* not at once: another pick that has some of these elements begins to watch them right after */
+      queueMicrotask(() => forget(selectors))
     }
   }
 
