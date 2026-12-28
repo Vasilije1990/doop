@@ -14,6 +14,8 @@ vi.mock('../server/db/index.ts', async () => {
   return { db: drizzle(await migratedPglite(), { schema }) }
 })
 
+vi.mock('../server/agents/resident.ts', () => ({ onFeedback: () => {} }))
+
 const newCanvas = async () => (await transaction(async () => store.createCanvas('Tasks'))).id
 const worker = actions.resolveActor({ name: 'Storybook', kind: 'agent', owner: 'Ada' })
 let canvasId: string
@@ -51,6 +53,16 @@ it('reads a task on its own canvas only', async () => {
   const card = (await actions.addQueuedCard(canvasId, 'A calmer hero', 'Ada'))!
   expect(await persist.readTask(canvasId, card.id)).toEqual(card)
   expect(await persist.readTask(await newCanvas(), card.id)).toBeUndefined()
+})
+
+it('takes a reply to a task that is no longer among the newest', async () => {
+  const row = { canvasId, agentName: 'Claude', agentKey: 'mcp:claude', color: '#000', status: 'Drawing', endedAt: 200 }
+  await db.insert(table).values(Array.from({ length: 101 }, (_, n) => ({ ...row, id: `step-${n}`, startedAt: n })))
+  const newest = await persist.readTasks(canvasId)
+  expect(newest).toHaveLength(100)
+  expect(newest.map(({ id }) => id)).not.toContain('step-0')
+  const reply = await actions.addTaskFeedback(canvasId, 'step-0', 'Ada', 'Darker', 'ada')
+  expect(await persist.readWaitingFeedback(canvasId)).toMatchObject([{ id: reply!.id, agentKey: 'mcp:claude' }])
 })
 
 it('lists each agent once, under the owner it last worked for, and the unfinished tasks', async () => {

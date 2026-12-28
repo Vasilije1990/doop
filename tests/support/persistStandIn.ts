@@ -71,6 +71,10 @@ const feedbackWhere = (is: (feedback: TaskFeedback) => boolean) => structuredClo
 /** Tasks as last saved, oldest first. */
 const storedTasks: { canvasId: string; task: AgentTask }[] = []
 
+/** One of a canvas's tasks as stored, however old. */
+const taskOn = (canvasId: string, id: string) =>
+  structuredClone(storedTasks.find((entry) => entry.canvasId === canvasId && entry.task.id === id)?.task)
+
 /** A canvas's newest tasks as stored and its open cards, newest first. */
 const tasksOf = (canvasId: string) =>
   structuredClone(storedTasks.filter((entry) => entry.canvasId === canvasId).map((entry) => entry.task))
@@ -187,7 +191,7 @@ const standIn: Persist = {
   /* tasks, feedback, comments and activity */
   saveTask: (_rows, canvasId, task) => saveTask(canvasId, task),
   readTasks: async (canvasId) => tasksOf(canvasId),
-  readTask: async (canvasId, id) => tasksOf(canvasId).find((task) => task.id === id),
+  readTask: async (canvasId, id) => taskOn(canvasId, id),
   taskCanvasId: async (id) => storedTasks.find((entry) => entry.task.id === id)?.canvasId,
   readAgentWork: async () => new Map(),
   canvasesWithOpenTasks: async () => new Set(),
@@ -200,7 +204,7 @@ const standIn: Persist = {
   readFeedbackEntry: async (id) => feedbackWhere((f) => f.id === id)[0],
   readWaitingFeedback: async (canvasId) =>
     feedbackWhere((f) => f.canvasId === canvasId && FEEDBACK_IS.waiting!(f)).map((f) => {
-      const agentKey = tasksOf(canvasId).find((task) => task.id === f.taskId)?.agentKey
+      const agentKey = taskOn(canvasId, f.taskId)?.agentKey
       return { ...f, ...(agentKey && { agentKey }) }
     }),
   insertFeedback: async (feedback) => {
