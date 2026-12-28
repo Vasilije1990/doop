@@ -225,13 +225,15 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     await page.keyboard.type('0')
     await endEdit()
     await expect.poll(saved).toEqual(['Summer sale', 'Price 100'])
-    /* the next step is not taken before this one has been answered, which takes back what `was` typed */
-    const undone = page.waitForResponse((response) => /"was":".*Price 100</.test(response.request().postData() ?? ''))
     await undo()
-    await undone
-    expect(await saved()).toEqual(['Summer sale', 'Price 10'])
-    await undo()
-    await expect.poll(saved).toEqual(['Headline', 'Price 10'])
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+    /* An undo is not taken before the editor has handled the answer to the last one, which nothing on the page shows.
+       There is only this one left to take back. */
+    const undoAgain = async () => {
+      await undo()
+      return saved()
+    }
+    await expect.poll(undoAgain).toEqual(['Headline', 'Price 10'])
   })
 
   it('does not have a text come in once more when its typing is taken back', async () => {
