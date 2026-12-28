@@ -14,8 +14,11 @@ interface HeldWorkspace extends WorkspaceFolders {
   /** is it on a live plan (`workspaceActive`)? */
   active: boolean
   frameStatuses: FrameStatus[]
+  /** which read it came from: they count up */
+  nth: number
 }
 
+let reads = 0
 const held = new Map<string, HeldWorkspace>()
 
 /** Undefined while no canvas of the workspace is open. */
@@ -24,13 +27,14 @@ export const heldWorkspace = (workspaceId: string): HeldWorkspace | undefined =>
 /** Undefined when what is held may still be used, else its read. */
 export function holdWorkspace(workspaceId: string): Promise<void> | undefined {
   if (held.get(workspaceId)?.current()) return undefined
+  const nth = ++reads
   return Promise.all([
     readWorkspaceFolders(workspaceId),
     workspaceActive(workspaceId),
     readFrameStatuses(workspaceId),
   ]).then(([read, active, frameStatuses]) => {
-    /* one that began before such a change never replaces one that began after it */
-    if (read.current() || !held.get(workspaceId)?.current()) held.set(workspaceId, { ...read, active, frameStatuses })
+    /* a slow read never replaces one that began after it */
+    if (nth > (held.get(workspaceId)?.nth ?? 0)) held.set(workspaceId, { ...read, active, frameStatuses, nth })
   })
 }
 
