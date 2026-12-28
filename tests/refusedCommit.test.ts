@@ -170,29 +170,9 @@ const home = () => canvasPages(canvas)[0]!
 /** A change that is stored with the commit of its request. */
 const guide = () => ask('PUT', `/canvases/${canvas.id}/guidelines/voice`, { title: 'Voice', markdown: 'Be brief' })
 
-/** What two people do at once, and how it shows in the database that it is done. */
-const twice: [what: string, prepare: () => Promise<[() => ReturnType<typeof ask>, () => Promise<unknown>]>][] = [
-  [
-    'renaming a canvas',
-    async () => [
-      () => ask('PATCH', `/canvases/${canvas.id}`, { name: 'Market' }),
-      async () => (await db.select().from(t.canvases).where(eq(t.canvases.id, canvas.id)))[0]!.name === 'Market',
-    ],
-  ],
-  [
-    'sending a card',
-    async () => {
-      let sends = 0
-      return [
-        () => ask('POST', `/canvases/${canvas.id}/cards`, { title: 'Welcome', requestId: `press ${sends++ % 2}` }),
-        async () => (await db.select().from(t.tasks).where(eq(t.tasks.canvasId, canvas.id))).length === 1,
-      ]
-    },
-  ],
-]
-
-it.each(twice)('tells both people %s that it was not done, and does it when they ask again', async (_what, prepare) => {
-  const [act, done] = await prepare()
+it('tells both people renaming a canvas that it was not done, and does it when they ask again', async () => {
+  const act = () => ask('PATCH', `/canvases/${canvas.id}`, { name: 'Market' })
+  const name = async () => (await db.select().from(t.canvases).where(eq(t.canvases.id, canvas.id)))[0]!.name
   held = []
   const first = act()
   await vi.waitUntil(() => held!.length === 1)
@@ -202,37 +182,27 @@ it.each(twice)('tells both people %s that it was not done, and does it when they
   held[0]!(refused())
   expect(await first).toMatchObject(NOT_SAVED)
   expect(await second).toMatchObject(NOT_SAVED)
-  expect(await done()).toBe(false)
+  expect(await name()).toBe('Shop')
 
   held = undefined
   for (const again of [await act(), await act()]) expect(again.status).toBe(200)
-  expect(await done()).toBe(true)
+  expect(await name()).toBe('Market')
 })
 
 it('charges a card and a comment for an agent once they are stored, however often they are sent', async () => {
   const card = () => ask('POST', `/canvases/${canvas.id}/cards`, { title: 'Welcome', requestId: 'same' })
   const mention = { pageId: home().id, x: 1, y: 2, text: '@Designer make it larger' }
   const comment = () => ask('POST', `/canvases/${canvas.id}/comments`, mention)
-  /* the card with its commit, the comment by itself */
-  const refusedCard = async () => {
-    held = []
-    const answer = card()
-    await vi.waitUntil(() => held!.length === 1)
-    expect(await used()).toBe(1)
-    held[0]!(refused())
-    held = undefined
-    return answer
-  }
-  const refusedComment = () => {
+  const refuse = (send: () => ReturnType<typeof ask>) => {
     vi.spyOn(db, 'transaction').mockRejectedValueOnce(refused())
-    return comment()
+    return send()
   }
-  for (const [refusal, send, before] of [
-    [refusedCard, card, 0],
-    [refusedComment, comment, 1],
+  for (const [send, before] of [
+    [card, 0],
+    [comment, 1],
   ] as const) {
     for (let tries = 0; tries < 3; tries++) {
-      expect(await refusal()).toMatchObject(NOT_SAVED)
+      expect(await refuse(send)).toMatchObject(NOT_SAVED)
       await vi.waitUntil(async () => (await used()) === before)
     }
     expect((await send()).status).toBe(200)
@@ -395,40 +365,23 @@ it('answers a card and a deletion as done, though what the request saw of the ca
   expect(await db.$count(t.canvases, eq(t.canvases.id, canvas.id))).toBe(0)
 })
 
-it('does not answer that a card is there already, having given its own task back, when that one is refused', async () => {
-  const gate = () => {
-    let open = () => {}
-    const opened = new Promise<void>((resolve) => (open = resolve))
-    return { open, opened }
-  }
-  /* neither sees the other's card before both are charged */
-  const [charged, givesBack] = [gate(), gate()]
+it('puts a card on the board once, and charges it once, when it is sent twice at the same time', async () => {
+  let open = () => {}
+  const bothCharged = new Promise<void>((resolve) => (open = resolve))
   const charge = vi.mocked(allowance.consumeResidentTask).getMockImplementation()!
-  const refund = vi.mocked(allowance.refundResidentTask).getMockImplementation()!
   vi.mocked(allowance.consumeResidentTask)
     .mockImplementationOnce(async (userId) => {
       const task = await charge(userId)
-      await charged.opened
+      await bothCharged
       return task
     })
-    .mockImplementationOnce((userId) => charge(userId).finally(charged.open))
-  const refunds = vi.mocked(allowance.refundResidentTask).mockClear()
-  refunds.mockImplementationOnce(async (...task) => {
-    await givesBack.opened
-    return refund(...task)
-  })
-
-  held = []
+    .mockImplementationOnce((userId) => charge(userId).finally(open))
   const send = (requestId: string) => ask('POST', `/canvases/${canvas.id}/cards`, { title: 'Welcome', requestId })
-  const answers = Promise.all([send('one'), send('two')])
-  await vi.waitUntil(() => refunds.mock.calls.length === 1)
-  expect(held).toHaveLength(1)
-  held[0]!(refused())
-  await onTheirWay(0)
-  givesBack.open()
-  expect(await answers).toMatchObject([NOT_SAVED, NOT_SAVED])
-  expect(await db.$count(t.tasks, eq(t.tasks.canvasId, canvas.id))).toBe(0)
-  await vi.waitUntil(async () => (await used()) === 0)
+  const answers = await Promise.all([send('one'), send('two')])
+  expect(new Set(answers.map(({ body }) => body.submission))).toEqual(new Set(['queue', 'existing']))
+  expect(answers[0]!.body.id).toBe(answers[1]!.body.id)
+  expect(await db.$count(t.tasks, eq(t.tasks.canvasId, canvas.id))).toBe(1)
+  expect(await used()).toBe(1)
 })
 
 it('keeps a page copy of which the rest is refused, and stores that later', async () => {

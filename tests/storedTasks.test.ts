@@ -1,12 +1,15 @@
 import { eq } from 'drizzle-orm'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { roleName } from '../shared/agents.ts'
 import { STORYBOOK_WORKER } from '../shared/storybookSource.ts'
 import * as actions from '../server/canvas/actions.ts'
+import { onCanvasEvent } from '../server/canvas/events.ts'
 import { store } from '../server/canvas/store.ts'
 import { db } from '../server/db/index.ts'
 import * as persist from '../server/db/persist.ts'
 import { tasks as table } from '../server/db/schema.ts'
 import { transaction } from '../server/db/writes/journal.ts'
+import { addQueuedCard, retryCard } from './support/cards.ts'
 
 /* Agent tasks against an embedded Postgres: whoever looks at them reads what the last change stored. */
 vi.mock('../server/db/index.ts', async () => {
@@ -54,6 +57,7 @@ it('stores when the run a status belongs to began', async () => {
   expect(header).not.toHaveProperty('progress')
 })
 
+const doop = actions.resolveActor({ name: 'Doop', kind: 'agent' })
 const claude = (key: string) => actions.resolveActor({ name: 'Claude', kind: 'agent', agentKey: `mcp:${key}` })
 const shown = async () => (await persist.readTasks(canvasId)).map(({ status, endedAt }) => [status, !!endedAt])
 
@@ -76,8 +80,7 @@ it('ends the status before a new one, and only that agent’s', async () => {
 })
 
 it('leaves a card open when its agent says something else', async () => {
-  const card = (await actions.addQueuedCard(canvasId, 'A calmer hero', 'Ada', ['doop'], [], 'ada'))!
-  const doop = actions.resolveActor({ name: 'Doop', kind: 'agent' })
+  const card = (await addQueuedCard(canvasId, 'A calmer hero', 'Ada', ['doop'], [], 'ada'))!
   await actions.takeQueuedCardsFor(canvasId, 'Doop', 'ada')
   await actions.setAgentStatus(canvasId, doop, 'Drawing the hero')
   await actions.setAgentStatus(canvasId, doop, '')
@@ -176,6 +179,103 @@ it('keeps every frame of steps that arrive together', async () => {
   expect(task.progress).toEqual({ done: 3, total: 3 })
 })
 
+const queue = async (title: string, agents = ['doop']) =>
+  (await addQueuedCard(canvasId, title, 'Ada', agents, [], 'ada'))!
+
+it('puts a prompt on the board once, and starts the card again when it failed', async () => {
+  const [card, again] = [await queue('A calmer hero'), await queue('A calmer hero')]
+  expect(again).toEqual(card)
+  await actions.takeQueuedCardsFor(canvasId, 'Doop', 'ada')
+  await actions.failCard(canvasId, card.id, 'No model')
+  expect(await persist.readTask(canvasId, card.id)).toMatchObject({ agentName: 'Doop', failureReason: 'No model' })
+  expect(await queue('A calmer hero')).toMatchObject({ id: card.id, agentName: '' })
+  expect(await persist.readTasks(canvasId)).toMatchObject([{ id: card.id }])
+  expect(await persist.readTask(canvasId, card.id)).not.toHaveProperty('failedAt')
+  await actions.completeCard(canvasId, card.id)
+  expect((await queue('A calmer hero')).id).not.toBe(card.id)
+})
+
+it('hands a card to each agent of its pipeline in turn, and keeps the last answer', async () => {
+  const { id } = await queue('A calmer hero', ['ux', 'copy'])
+  const [ux, copy] = ['ux', 'copy'].map((role) => actions.resolveActor({ name: roleName(role), kind: 'agent' }))
+  const answer = (text: string) => actions.recordWorkReply(canvasId, { cardIds: [id], feedbackIds: [] }, text, 'Test')
+  expect(await actions.takeQueuedCardsFor(canvasId, copy!.name)).toEqual([])
+  expect(await actions.takeQueuedCardsFor(canvasId, ux!.name)).toMatchObject([{ id, stage: 0 }])
+  await answer('Drew it.')
+  expect(await actions.advanceCard(canvasId, id, ux!)).toMatchObject({ stage: 1, agentName: '' })
+  expect(await persist.readTask(canvasId, id)).not.toHaveProperty('claimedAt')
+  await actions.takeQueuedCardsFor(canvasId, copy!.name)
+  await answer('Worded it.')
+  await actions.advanceCard(canvasId, id, copy!)
+  expect(await persist.readTask(canvasId, id)).toMatchObject({ endedAt: expect.any(Number), reply: 'Worded it.' })
+})
+
+it('leaves a stopped card stopped, until it is retried', async () => {
+  const { id } = await queue('A calmer hero')
+  await actions.takeQueuedCardsFor(canvasId, 'Doop')
+  await actions.stopCard(canvasId, id, 'Ben')
+  await actions.advanceCard(canvasId, id, doop)
+  await actions.failCard(canvasId, id, 'Something else')
+  expect(await actions.takeQueuedCardsFor(canvasId, 'Doop')).toEqual([])
+  const stopped = (await persist.readTask(canvasId, id))!
+  expect(stopped).toMatchObject({ failureReason: 'Stopped by Ben.' })
+  expect(stopped).not.toHaveProperty('endedAt')
+  await retryCard(canvasId, id, 'Ben')
+  expect(await actions.takeQueuedCardsFor(canvasId, 'Doop')).toMatchObject([{ id }])
+})
+
+it('pauses the cards of an agent that went silent', async () => {
+  const { id } = await queue('A calmer hero')
+  await actions.takeQueuedCardsFor(canvasId, 'Doop')
+  await actions.setAgentStatus(canvasId, doop, 'Drawing the hero')
+  await actions.endAgentTasks(canvasId, doop, Date.now())
+  const [status, card] = await persist.readTasks(canvasId)
+  expect(status).toMatchObject({ status: 'Drawing the hero', endedAt: expect.any(Number) })
+  expect(card).toMatchObject({ id, failureReason: expect.stringContaining('disconnected before finishing') })
+  expect(card).not.toHaveProperty('endedAt')
+})
+
+it('gives a card to one of the claims made at once, and says once that it ended', async () => {
+  const cards = [await queue('A calmer hero'), await queue('A bolder footer')]
+  const claims = await Promise.all([1, 2, 3].map(() => actions.takeQueuedCardsFor(canvasId, 'Doop')))
+  expect(new Set(claims.flat().map(({ id }) => id))).toEqual(new Set(cards.map(({ id }) => id)))
+  expect(claims.flat()).toHaveLength(2)
+  const ended: string[] = []
+  const unsubscribe = onCanvasEvent((_canvasId, { type }) => void ended.push(type))
+  const [hero, footer] = cards.map(({ id }) => id)
+  await Promise.all([1, 2].map(() => actions.advanceCard(canvasId, hero!, doop)))
+  await Promise.all([1, 2].map(() => actions.failCard(canvasId, footer!, 'No model')))
+  expect(ended).toEqual(['task.completed', 'task.failed'])
+  unsubscribe()
+})
+
+it('does each step of a run’s card once when the answer to it got lost', async () => {
+  const { id } = await queue('A calmer hero', ['ux', 'copy'])
+  const take = (role: string) => actions.takeQueuedCardsFor(canvasId, roleName(role))
+  const ended: string[] = []
+  const unsubscribe = onCanvasEvent((_canvasId, { type }) => void ended.push(type))
+  loseNextAnswer()
+  expect(await take('ux')).toMatchObject([{ id, agentName: roleName('ux') }])
+  loseNextAnswer()
+  expect(await actions.advanceCard(canvasId, id, doop)).toMatchObject({ stage: 1, agentName: '' })
+  await take('copy')
+  loseNextAnswer()
+  await actions.failCard(canvasId, id, 'No model')
+  await retryCard(canvasId, id, 'Ada')
+  await take('copy')
+  loseNextAnswer()
+  expect(await actions.advanceCard(canvasId, id, doop)).toMatchObject({ endedAt: expect.any(Number) })
+  expect(ended).toEqual(['task.failed', 'task.completed'])
+  unsubscribe()
+})
+
+it('answers that a card was not queued when Postgres refuses it', async () => {
+  vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('the database is read-only'))
+  await expect(transaction(() => queue('A calmer hero'))).rejects.toThrow("Couldn't save that change")
+  expect(await persist.readTasks(canvasId)).toEqual([])
+  expect(told).toEqual([])
+})
+
 it('stores nothing for a canvas that is deleted', async () => {
   await transaction(async () => actions.deleteCanvas(canvasId))
   await actions.setAgentStatus(canvasId, claude('ada'), 'Drawing the header')
@@ -183,7 +283,7 @@ it('stores nothing for a canvas that is deleted', async () => {
 })
 
 it('reads a task on its own canvas only', async () => {
-  const card = (await actions.addQueuedCard(canvasId, 'A calmer hero', 'Ada'))!
+  const card = (await addQueuedCard(canvasId, 'A calmer hero', 'Ada'))!
   expect(await persist.readTask(canvasId, card.id)).toEqual(card)
   expect(await persist.readTask(await newCanvas(), card.id)).toBeUndefined()
 })
