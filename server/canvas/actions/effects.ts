@@ -74,7 +74,6 @@ export const stored = {
     storeRow(canvasId, (rows) => persist.saveActivity(rows, canvasId, item)),
   saveDecision: (canvasId: string, decision: DesignDecision) =>
     storeRow(canvasId, (rows) => persist.saveDecision(rows, canvasId, decision)),
-  deleteDecision: (canvasId: string, id: string) => storeRow(canvasId, (rows) => persist.deleteDecision(rows, id)),
   saveProposal: (canvasId: string, proposal: MemoryProposal) =>
     storeRow(canvasId, (rows) => persist.saveProposal(rows, canvasId, proposal)),
   saveGuidelineVersion: (canvasId: string, name: string, markdown: string, by: string, at: number) =>

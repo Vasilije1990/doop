@@ -25,14 +25,10 @@ export {
   hasSeenGuidelines,
 } from './actions/guidelines.ts'
 export {
-  getDecisions,
   deleteDecision,
   setDecisionCapture,
-  getProposals,
   setDecisionSummary,
   recordChatDecision,
-  undistilledDecisions,
-  markDecisionsDistilled,
   addProposal,
   resolveProposal,
 } from './actions/memory.ts'

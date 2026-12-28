@@ -112,11 +112,16 @@ export function mountDesignRoutes(app: express.Express): void {
     actions.setDecisionCapture(canvas.id, enabled) ? { enabled } : refuse(404, 'canvas not found'),
   )
 
-  on('DELETE /api/canvases/:id/decisions/:decisionId', canvas('edit', loadCanvasContent), ({ canvas, params, actor }) =>
-    actions.deleteDecision(canvas.id, params.decisionId, actor) ? { ok: true } : refuse(404, 'decision not found'),
+  on('DELETE /api/canvases/:id/decisions/:decisionId', editor, async ({ canvas, params, actor }) =>
+    (await actions.deleteDecision(canvas.id, params.decisionId, actor))
+      ? { ok: true }
+      : refuse(404, 'decision not found'),
   )
 
-  on('POST /api/canvases/:id/proposals/:pid', editor, ({ canvas, params, body, actor }) => {
-    return actions.resolveProposal(canvas.id, params.pid, body.accept, actor) ?? refuse(404, 'proposal not found')
-  })
+  on(
+    'POST /api/canvases/:id/proposals/:pid',
+    editor,
+    async ({ canvas, params, body, actor }) =>
+      (await actions.resolveProposal(canvas.id, params.pid, body.accept, actor)) ?? refuse(404, 'proposal not found'),
+  )
 }
