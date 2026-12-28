@@ -2,7 +2,7 @@ import { reportError } from '../ops/errorReports.ts'
 import { env } from '../env.ts'
 import express from 'express'
 import { provided, refuse, routesOn, signedIn } from '../http/apiRoute.ts'
-import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, or } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from '../db/index.ts'
 import * as t from '../db/schema.ts'
@@ -136,41 +136,35 @@ async function summaryFor(ws: WorkspaceRecord, role: WorkspaceRole): Promise<Wor
 async function summariesFor(list: { ws: WorkspaceRecord; role: WorkspaceRole }[]): Promise<WorkspaceSummary[]> {
   const ids = list.map(({ ws }) => ws.id)
   const [counts, billings] = await Promise.all([countWorkspaceCanvases(ids), readBillings(ids)])
-  return list.map(({ ws, role }) => summaryWith(ws, role, counts.get(ws.id) ?? 0, billings.get(ws.id)))
-}
-
-function summaryWith(
-  ws: WorkspaceRecord,
-  role: WorkspaceRole,
-  canvasCount: number,
-  /* deleted between the two reads: as one that never paid */
-  paying: Partial<WorkspaceBilling> = {},
-): WorkspaceSummary {
-  const { status = 'inactive', currentPeriodEnd } = paying
-  return {
-    id: ws.id,
-    name: ws.name,
-    ownerId: ws.ownerId,
-    role,
-    status,
-    active: mayGrow({ status }),
-    plan: paying.plan ?? null,
-    interval: paying.interval ?? null,
-    seats: paying.seats ?? 0,
-    seatsBought: paying.seatsBought ?? 1,
-    memberCount: paying.memberCount ?? 0,
-    canvasCount,
-    ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
-    cancelAtPeriodEnd: paying.cancelAtPeriodEnd ?? false,
-    libraryPublish: ws.libraryPublish,
-    linkSharing: ws.linkSharing,
-    frameStatuses: frameStatusesOf(ws.id),
-    frameStatusesCustom: !!ws.frameStatuses,
-    approvals: ws.approvals,
-    personalCanvases: ws.personalCanvases,
-    createdAt: ws.createdAt,
-    updatedAt: ws.updatedAt,
-  }
+  return list.map(({ ws, role }) => {
+    /* deleted between the two reads: as one that never paid */
+    const paying: Partial<WorkspaceBilling> = billings.get(ws.id) ?? {}
+    const { status = 'inactive', currentPeriodEnd } = paying
+    return {
+      id: ws.id,
+      name: ws.name,
+      ownerId: ws.ownerId,
+      role,
+      status,
+      active: mayGrow({ status }),
+      plan: paying.plan ?? null,
+      interval: paying.interval ?? null,
+      seats: paying.seats ?? 0,
+      seatsBought: paying.seatsBought ?? 1,
+      memberCount: paying.memberCount ?? 0,
+      canvasCount: counts.get(ws.id) ?? 0,
+      ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
+      cancelAtPeriodEnd: paying.cancelAtPeriodEnd ?? false,
+      libraryPublish: ws.libraryPublish,
+      linkSharing: ws.linkSharing,
+      frameStatuses: frameStatusesOf(ws.id),
+      frameStatusesCustom: !!ws.frameStatuses,
+      approvals: ws.approvals,
+      personalCanvases: ws.personalCanvases,
+      createdAt: ws.createdAt,
+      updatedAt: ws.updatedAt,
+    }
+  })
 }
 
 /** May this person publish to (or withdraw from) the workspace's component
@@ -445,18 +439,23 @@ async function createInvite(workspaceId: string, email: string, role: WorkspaceR
 }
 
 async function listInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
-  const rows = await db.select().from(t.workspaceInvites).where(eq(t.workspaceInvites.workspaceId, workspaceId))
-  const inviterIds = [...new Set(rows.map((r) => r.invitedBy))]
-  const names = await userRows(inviterIds)
-  return rows
-    .map((r) => ({
-      id: r.id,
-      email: r.email,
-      role: isWorkspaceRole(r.role) ? r.role : 'member',
-      invitedByName: names.get(r.invitedBy)?.name ?? 'someone',
-      createdAt: r.createdAt,
-    }))
-    .sort((a, b) => b.createdAt - a.createdAt)
+  const rows = await db
+    .select({
+      id: t.workspaceInvites.id,
+      email: t.workspaceInvites.email,
+      role: t.workspaceInvites.role,
+      invitedByName: authSchema.user.name,
+      createdAt: t.workspaceInvites.createdAt,
+    })
+    .from(t.workspaceInvites)
+    .leftJoin(authSchema.user, eq(authSchema.user.id, t.workspaceInvites.invitedBy))
+    .where(eq(t.workspaceInvites.workspaceId, workspaceId))
+    .orderBy(desc(t.workspaceInvites.createdAt))
+  return rows.map((row) => ({
+    ...row,
+    role: isWorkspaceRole(row.role) ? row.role : 'member',
+    invitedByName: row.invitedByName ?? 'someone',
+  }))
 }
 
 /** Invites can only be honoured for an address someone has proven they
@@ -506,21 +505,6 @@ async function acceptPendingInvitesFor(ws: WorkspaceRecord): Promise<void> {
     const invite = rows.find((r) => r.email === u.email)
     if (invite) await acceptInvite(u.id, invite)
   }
-}
-
-async function userRows(ids: string[]) {
-  const rows = ids.length
-    ? await db
-        .select({
-          id: authSchema.user.id,
-          name: authSchema.user.name,
-          email: authSchema.user.email,
-          image: authSchema.user.image,
-        })
-        .from(authSchema.user)
-        .where(inArray(authSchema.user.id, ids))
-    : []
-  return new Map(rows.map((r) => [r.id, r]))
 }
 
 async function detailFor(ws: WorkspaceRecord, role: WorkspaceRole): Promise<WorkspaceDetail> {
