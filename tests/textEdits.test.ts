@@ -7,7 +7,7 @@ import { commitFrameEdit } from '../src/lib/frameMutations'
 import { redo, undo } from '../src/lib/history'
 import { resetLocalEdits } from '../src/lib/localEdits'
 import { useStore } from '../src/lib/store'
-import { beginTextEdit, nameText, noteShown, saveText, showsAlready, takesDocument } from '../src/lib/textEdits'
+import { beginTextEdit, nameText, noteShown, saveText, takesDocument } from '../src/lib/textEdits'
 import { noteTheirSave } from '../src/lib/theirSaves'
 import { withElement, type ElementSave } from './savedElement'
 
@@ -35,6 +35,9 @@ let requests: string[]
 let sentInits: RequestInit[]
 /** the server cannot be reached, or only not for the next request */
 let down: boolean | 'once' = false
+/** The next answers say that nothing was stored, each with the seconds after which to ask again
+ *  (server/notSaved.ts). */
+let notStored: string[] = []
 /** what the server's answers wait for, until `release` */
 let held: Promise<void> | undefined
 let release = () => {}
@@ -56,6 +59,8 @@ function respond(url: string, save: ElementSave & { expectedUpdatedAt?: number }
     if (down === 'once') down = false
     return Response.json({ error: 'down' }, { status: 500 })
   }
+  const again = notStored.shift()
+  if (again) return Response.json({ code: 'not_saved' }, { status: 503, headers: { 'Retry-After': again } })
   if (save.expectedUpdatedAt !== undefined && save.expectedUpdatedAt !== server.version)
     return Response.json({ error: 'frame_changed' }, { status: 409 })
   const element = /\/elements\/(\w{6})$/.exec(url)?.[1]
@@ -63,7 +68,7 @@ function respond(url: string, save: ElementSave & { expectedUpdatedAt?: number }
   const html = element ? withElement(server.html, element, { ...save, at }) : save.html
   if (html === undefined) return Response.json({ error: 'frame_changed' }, { status: 409 })
   server.html = html
-  return Response.json({ ...frame(), html: undefined, updatedAt: ++server.version })
+  return Response.json({ id: 'frame-1', updatedAt: ++server.version })
 }
 
 beforeEach(() => {
@@ -71,6 +76,7 @@ beforeEach(() => {
   requests = []
   sentInits = []
   down = false
+  notStored = []
   held = undefined
   for (const spy of [sent, reread]) spy.mockClear()
   resetLocalEdits()
@@ -113,7 +119,7 @@ function delivered() {
 }
 function show() {
   shown = frame().html
-  noteShown('frame-1', shown, false)
+  noteShown('frame-1', shown)
 }
 
 const begun: (() => void)[] = []
@@ -124,7 +130,7 @@ function begin() {
 }
 /** A text without an id is opened: the runtime gives it one. */
 function open(selector: string, id: string) {
-  shown = nameText('frame-1', { id, selector }) ?? shown
+  shown = nameText('frame-1', { id, selector }, shown)
 }
 /** The open text says `html` now. */
 function type(id: string, html: string, discrete = false) {
@@ -285,6 +291,15 @@ it('saves what a busy frame says after its edit counts as over', async () => {
   expect(body(server.html)).toBe('<h1>Summer</h1><p>From $10</p>')
 })
 
+it('saves what a frame says after its canvas was left', async () => {
+  begin()
+  open(HEADLINE, 'head01')
+  useStore.setState({ canvas: null })
+  type('head01', '<h1 data-doop-id="head01">Summer</h1>')
+  await vi.waitFor(() => expect(requests).toEqual(['name and save 200']))
+  expect(body(server.html)).toBe('<h1>Summer</h1><p>From $10</p>')
+})
+
 /* A save the server never got leaves it without the change this page shows. */
 it.each([
   ['the opening of a text', () => open(HEADLINE, 'head01'), '<h1>Launch</h1>'],
@@ -366,6 +381,53 @@ it('sends what waits for an answer when the page is left, so that it outlives th
   expect(body(server.html)).toBe('<h1>Summer</h1><p>From $10</p>')
 })
 
+it('sends a text again that was not stored, and then what was typed since', async () => {
+  begin()
+  open(HEADLINE, 'head01')
+  await settled()
+  notStored = ['0', '0']
+  type('head01', '<h1 data-doop-id="head01">Summer</h1>')
+  await vi.waitFor(() => expect(requests).toContain('save 503'))
+  type('head01', '<h1 data-doop-id="head01">Summer sale</h1>')
+  await settled()
+  expect(requests).toEqual(['name 200', 'save 503', 'save 503', 'save 200', 'save 200'])
+  expect(body(server.html)).toBe('<h1>Summer sale</h1><p>From $10</p>')
+  expect(notice()).toBeUndefined()
+})
+
+it('sends what is typed last so that it outlives the page, once the browser asks to leave it', async () => {
+  begin()
+  open(HEADLINE, 'head01')
+  await settled()
+  window.dispatchEvent(new Event('beforeunload'))
+  type('head01', '<h1 data-doop-id="head01">Summer</h1>')
+  await settled()
+  window.dispatchEvent(new Event('pageshow'))
+  type('head01', '<h1 data-doop-id="head01">Summer sale</h1>')
+  await settled()
+  expect(sentInits.map(({ keepalive }) => keepalive)).toEqual([undefined, true, undefined])
+})
+
+it('sends a text that was not stored again at once when the page is left', async () => {
+  begin()
+  open(HEADLINE, 'head01')
+  await settled()
+  notStored = ['10']
+  type('head01', '<h1 data-doop-id="head01">Summer</h1>')
+  await vi.waitFor(() => expect(requests).toContain('save 503'))
+  type('head01', '<h1 data-doop-id="head01">Summer sale</h1>')
+  window.dispatchEvent(new Event('pagehide'))
+  await new Promise((resolve) => setTimeout(resolve))
+  window.dispatchEvent(new Event('pageshow'))
+  expect(requests).toEqual(['name 200', 'save 503', 'save 200', 'save 200'])
+  const [first, last] = sentInits.slice(-2)
+  expect([first, last]).toMatchObject([{ keepalive: true }, { keepalive: true }])
+  /* the older one says what it was typed over, and is refused where it comes in last */
+  expect(JSON.parse(String(first!.body))).toMatchObject({ was: '<h1 data-doop-id="head01">Launch</h1>' })
+  await settled()
+  expect(body(server.html)).toBe('<h1>Summer sale</h1><p>From $10</p>')
+})
+
 it('sends the document of a text just opened when the page is left before a change of the whole frame is saved', async () => {
   held = new Promise((resolve) => (release = resolve))
   begin()
@@ -419,11 +481,14 @@ it('does not save a document over what somebody else has changed while it waited
 it('takes a whole document during an edit only while the frame is what it was made from', () => {
   begin()
   open(HEADLINE, 'head01')
-  const restyled = (html: string, color: string) => html.replace(/<h1[^>]*>/, `<h1 style="color: ${color}">`)
-  expect(takesDocument('frame-1', restyled(shown, 'red'))).toBe(true)
-  useStore.getState().patchFrameLocal('frame-1', { html: restyled(shown, 'red') })
-  expect(takesDocument('frame-1', restyled(shown, 'blue'))).toBe(true)
+  expect(takesDocument('frame-1', shown)).toBe(true)
+  const restyled = shown.replace(/<h1[^>]*>/, '<h1 style="color: red">')
+  useStore.getState().patchFrameLocal('frame-1', { html: restyled })
+  expect(takesDocument('frame-1', restyled)).toBe(true)
   expect(notice()).toBeUndefined()
+  /* one the runtime shows no more */
+  expect(takesDocument('frame-1', undefined)).toBe(false)
+  expect(notice()).toContain(UNSAVED)
 })
 
 it.each([
@@ -438,29 +503,16 @@ it.each([
   begin()
   change()
   reach()
-  for (const color of ['red', 'blue']) {
+  const restyled = shown.replace('<h1>', '<h1 style="color: red">')
+  for (const made of [shown, restyled]) {
     useStore.setState({ notice: null })
-    expect(takesDocument('frame-1', shown.replace('<h1>', `<h1 style="color: ${color}">`))).toBe(false)
+    expect(takesDocument('frame-1', made)).toBe(false)
     expect(notice()).toContain(UNSAVED)
   }
   useStore.setState({ pendingFrames: {} })
   delivered()
   show()
-  expect(takesDocument('frame-1', shown.replace('<h1>', '<h1 style="color: red">'))).toBe(true)
-})
-
-it('knows the document the runtime shows, however it is written', () => {
-  expect(showsAlready('frame-1', START)).toBe(false)
-  begin()
-  open(HEADLINE, 'head01')
-  type('head01', '<h1 data-doop-id="head01" class="big">Summer</h1>')
-  const said = '<h1 data-doop-id="head01" class="big">Summer</h1>'
-  const written = said.replace(' data-doop-id="head01" class="big"', " class='big'   data-doop-id=head01")
-  expect(showsAlready('frame-1', page(`${written}<p>From $10</p>`))).toBe(true)
-  expect(showsAlready('frame-1', page(`${written}<p>From $20</p>`))).toBe(false)
-  /* a document that was on its way when the text was typed in: the runtime keeps the text */
-  noteShown('frame-1', page('<h1 data-doop-id="head01">Launch</h1><p>From $20</p>'), true)
-  expect(showsAlready('frame-1', page(`${written}<p>From $20</p>`))).toBe(true)
+  expect(takesDocument('frame-1', shown)).toBe(true)
 })
 
 it('tells the server that somebody types until the last save is answered', async () => {

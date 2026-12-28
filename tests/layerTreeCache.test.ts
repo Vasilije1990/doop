@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { componentContextOf } from '../src/lib/components'
 import {
   elementHtml,
-  elementPath,
   holdingLayerTrees,
   isElementHidden,
   isElementLocked,
@@ -13,6 +12,7 @@ import {
   setElementHidden,
   type LayerNode,
 } from '../src/lib/layers'
+import { elementPath } from '../shared/elementPath'
 
 const page = (body: string) => `<!doctype html><html><head></head><body>${body}</body></html>`
 const P = 'p:nth-of-type(1)'

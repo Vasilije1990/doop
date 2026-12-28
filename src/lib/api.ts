@@ -466,7 +466,7 @@ export interface IntegrationsStatus {
 }
 import { isConflict } from './history/entries'
 import { getIdentity, tabId } from './identity'
-import { isLeaving, keptAlive } from './leaving'
+import { isLeaving, keptAlive, untilLeaving } from './leaving'
 import { editorSession } from './editorSession'
 import { saveInOrder } from './saveOrder'
 import { takeTurn, type Turn } from './saveTurns'
@@ -615,7 +615,7 @@ function retryAfterOf(res: Response): number | undefined {
 const RETRY = { underRequestId: 3, whileBusy: 5, maxWaitS: 10 }
 
 /** Send a write again, after `Retry-After`, while the server answers it with a 503 it may be sent again after, and
- *  nothing newer has taken its place (`stands`). */
+ *  nothing newer has taken its place (`stands`). A page that is left sends it at once. */
 async function sendAgain<T>(
   send: () => Promise<T>,
   tries: number,
@@ -628,7 +628,7 @@ async function sendAgain<T>(
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 503 && may(error)) || attempt >= tries) throw error
       const waitS = Math.min(RETRY.maxWaitS, error.retryAfterS ?? 1)
-      await new Promise((resolve) => setTimeout(resolve, waitS * 1000))
+      await untilLeaving(new Promise((resolve) => setTimeout(resolve, waitS * 1000)))
       if (!stands()) throw error
     }
   }

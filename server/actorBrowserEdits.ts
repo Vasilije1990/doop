@@ -17,6 +17,8 @@ import { browserEditSettingsFor } from './actorDryRun.ts'
 import { browserCommit, deliver, recover } from './actorHost.ts'
 import { appliedRevision } from './actorWriters.ts'
 import { isActorCanvas } from './actorFrames.ts'
+import { lastCommit } from './commitQueue.ts'
+import { keep, mustHold, restOn, stand } from './journal.ts'
 import { store } from './store.ts'
 
 /**
@@ -107,6 +109,12 @@ export async function editThroughActor(
     by: attributionOf(by),
     ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
   }
+  /* as every write that an actor takes (`runAwaited`, server/actorHost.ts): after what others have on their way on the
+     canvas, never on top of what is then refused. From the check on, nothing waits until the edit is sent. */
+  restOn(canvasId)
+  await lastCommit(canvasId)
+  mustHold()
+  stand()
   const settings = browserEditSettingsFor(canvas)
   const deadline = Date.now() + throughLimits.ms
   const result = await within(deadline, canvasId, (left) => browserEditOf(canvasId, request, settings, left))
@@ -235,6 +243,8 @@ export async function editPropertyThroughActor(frame: Frame, input: unknown, act
       answer = await send()
     }
     if (answer.kind !== 'committed' && answer.kind !== 'repeated') return answer
+    /* the actor has the edit: so whoever asked is told, whatever others lose */
+    keep()
     const { event, kind, version, changed } = answer
     if (event) await within(deadline, canvasId, () => deliverBrowserCommit(canvasId, event))
     // A cold read can file and acknowledge the version before a retry.

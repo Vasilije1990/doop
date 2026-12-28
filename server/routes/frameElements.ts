@@ -7,6 +7,7 @@ import { FRAME_CHANGED, FrameVersionConflict, runCanvasWrite } from '../canvasWr
 import { authorOf, hasSeen } from '../contentVersion.ts'
 import { frameMeta } from '../frameHtml.ts'
 import { writeAtVersion } from '../frameRewrite.ts'
+import { keep } from '../journal.ts'
 import { requireFrame, userActor } from '../middleware/canvasAccess.ts'
 import { validated } from '../validated.ts'
 
@@ -57,6 +58,8 @@ export function mountFrameElementRoutes(app: express.Express): void {
     if (at && (!saved || ('element' in saved && saved.element === 'gone'))) {
       const opened = await giveId(frame, elementId, at, actor)
       if (!opened) return res.status(409).json({ error: FRAME_CHANGED })
+      /* the id is all that was asked for, and it is stored */
+      if (html === undefined) keep()
       saved = (await edit()) ?? { ok: true, frame: opened }
     }
     if (!saved || 'missing' in saved) return res.status(404).json({ error: 'frame not found' })
@@ -69,23 +72,25 @@ export function mountFrameElementRoutes(app: express.Express): void {
 /** Give a text someone has opened the id their editor named it by. Undefined once the frame says something else than
  *  that editor shows, since nobody can then say which text it is, and when somebody else gave it another id first. */
 async function giveId(frame: Frame, elementId: string, { selector, version }: OpenedText, typist: Actor) {
-  /* what an editor has read from the canvas's actor can be newer than the frame here: the actor says then */
-  let isAhead = version > frame.updatedAt
+  /* what an editor has read from the canvas's actor can be newer than the frame here: the actor says then. So can what
+     it read of a change that was then undone, and the frame is not at that any more */
+  let ahead = version > frame.updatedAt ? version : undefined
   const refuse = (now: Frame) => {
-    if (!isAhead && !hasSeen(now, version, authorOf(typist))) throw new FrameVersionConflict(now)
-    isAhead = false
+    if (ahead === undefined && !hasSeen(now, version, authorOf(typist))) throw new FrameVersionConflict(now)
   }
-  const stamped = await writeAtVersion(frame, refuse, (ifUpdatedAt) =>
-    runCanvasWrite(frame.canvasId, {
+  const stamped = await writeAtVersion(frame, refuse, (current) => {
+    const ifUpdatedAt = ahead ?? current
+    ahead = undefined
+    return runCanvasWrite(frame.canvasId, {
       type: 'stamp-element-id',
       frameId: frame.id,
       selector,
       by: typist.name,
       typist,
       elementId,
-      ifUpdatedAt: Math.max(ifUpdatedAt, version),
-    }),
-  ).catch((error: unknown) => {
+      ifUpdatedAt,
+    })
+  }).catch((error: unknown) => {
     if (!(error instanceof FrameVersionConflict)) throw error
   })
   return stamped?.id === elementId ? stamped.frame : undefined

@@ -1,6 +1,8 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { HTTPRequest, Page } from 'puppeteer-core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
+import { canvasPages } from '../shared/pages'
 import type { Frame } from '../shared/types'
 import { editingFrame, pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { Client, freePort, startServer, type Server } from './harness'
@@ -21,14 +23,20 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
   const line = new Map<string, Promise<void>>()
   const SAVES = '/elements/'
   const READS = '/frame-views'
+  /** The next saves are answered as not stored (server/notSaved.ts), each with the seconds after which to ask again. */
+  let notStored: string[] = []
 
   beforeAll(async () => {
     const port = await freePort()
-    const slowly = async (url = '') => {
+    const onTheWay = async ({ url = '' }: IncomingMessage, response?: ServerResponse) => {
       for (const [part, done] of line) if (url.includes(part)) await done
+      const again = url.includes(SAVES) ? notStored.shift() : undefined
+      if (!again) return
+      response!.writeHead(503, { 'Retry-After': again }).end(JSON.stringify({ code: 'not_saved' }))
+      return url
     }
     web = await serveBuilt({
-      '/api': { target: `http://localhost:${port}`, bypass: (request) => slowly(request.url) },
+      '/api': { target: `http://localhost:${port}`, bypass: onTheWay },
       '/ws': { target: `ws://localhost:${port}`, ws: true },
     })
     server = await startServer({ PORT: String(port), BETTER_AUTH_URL: web.origin, ANTHROPIC_API_KEY: '' })
@@ -57,7 +65,10 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     await page.goto(`${web.origin}/c/${canvasId}`)
     await shown('Price 10')
   }
-  beforeEach(() => line.clear())
+  beforeEach(() => {
+    line.clear()
+    notStored = []
+  })
   /** keeps the requests from the server until the function it returns is called */
   function hold(part: string) {
     let arrive = () => {}
@@ -562,6 +573,39 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     expect(await saved()).toEqual(['Summer', 'Price 10'])
   })
 
+  it.each<[string, () => Promise<unknown>]>([
+    ['another page of the canvas is opened', () => page.click('[data-page-id="other"] button')],
+    [
+      'the canvas is left',
+      () =>
+        page.evaluate(() => {
+          history.pushState(null, '', '/')
+          window.dispatchEvent(new PopStateEvent('popstate'))
+        }),
+    ],
+    [
+      'the tab is closed',
+      /* unlike a plain close, this one returns while the tab is still there */
+      () =>
+        Promise.all([
+          new Promise<void>((resolve) => page.once('close', () => resolve())),
+          page.close({ runBeforeUnload: true }),
+        ]),
+    ],
+  ])('saves what was typed right before %s', async (_what, leave) => {
+    await openCanvas()
+    const expectedPages = canvasPages({ id: canvasId })
+    const pages = [...expectedPages, { id: 'other', name: 'Other' }]
+    await owner.put(`/api/canvases/${canvasId}/pages`, { pages, expectedPages })
+    await page.waitForSelector('[data-page-id="other"]')
+    await openHeadline()
+    /* from here on, what is typed waits for nothing but a pause */
+    await expect.poll(heldHtml).toContain('data-doop-id')
+    await page.keyboard.type('Summer sale')
+    await leave()
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+  })
+
   it('saves what was typed when the tab is closed before the server has answered', async () => {
     await openCanvas()
     const arrive = hold(SAVES)
@@ -570,6 +614,22 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
     await endEdit()
     await page.close()
     arrive()
+    await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
+  })
+
+  it.each([
+    ['is sent again', '1', async () => {}],
+    ['is not sent again before the tab is closed', '10', () => page.close()],
+  ])('saves what was typed though it was not stored at first and %s', async (_when, seconds, meanwhile) => {
+    await openCanvas()
+    await openHeadline()
+    await expect.poll(heldHtml).toContain('data-doop-id')
+    notStored = [seconds]
+    const refused = page.waitForResponse((response) => response.status() === 503)
+    await page.keyboard.type('Summer sale')
+    await endEdit()
+    await refused
+    await meanwhile()
     await expect.poll(saved).toEqual(['Summer sale', 'Price 10'])
   })
 

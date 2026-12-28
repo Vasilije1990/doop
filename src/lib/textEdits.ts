@@ -4,6 +4,7 @@ import { errorMessage } from './api'
 import { withUsedFonts } from './customFonts'
 import { beginMutation } from './editorMutation'
 import { saveElement, type ElementSave, type FrameElement } from './elementSaves'
+import type { TextChange } from './frameSession'
 import { dropElementSteps, recordElement } from './history'
 import { isConflict } from './history/entries'
 import { t } from './i18n'
@@ -15,11 +16,9 @@ import { rereadFrame, sendWs } from './ws'
    the frame meanwhile stays, and the frame's runtime shows it around the open text (showDocument in
    src/frame-runtime/edit.ts). A text without an id is given one as it is opened. The runtime says where it stands in the
    document it shows, which means nothing once the frame here is another: the text is then not looked for by anything
-   else, and not saved. */
+   else, and not saved. Which document the runtime shows is the frame's session's to know (./frameSession.ts). */
 
 interface OpenText extends FrameElement {
-  /** what its runtime last said it says */
-  said?: string
   /** where it got its id, for a redo (src/lib/history/entries.ts) */
   named?: { selector: string; html: string }
   /** the frame has no such text: nothing more of it is saved */
@@ -28,8 +27,6 @@ interface OpenText extends FrameElement {
 
 /** The text edit open in a frame, over once its last save has come from the runtime. */
 interface TextEdit {
-  /** the document the runtime shows, as far as it has said */
-  shown: string
   /** the version the frame's HTML here was read at */
   readAt: number
   text?: OpenText
@@ -55,9 +52,9 @@ function sayTyping(frameId: string | null) {
 /** A text edit begins in the frame, whose runtime shows it as it is here. Returns what to call once it is over and its
  *  last save has come from the runtime. */
 export function beginTextEdit(frameId: string): () => void {
-  const { html = '', updatedAt = 0 } = heldFrame(frameId) ?? {}
-  const edit = edits.get(frameId) ?? { shown: html, readAt: updatedAt, saved: Promise.resolve(), open: 0 }
-  edits.set(frameId, Object.assign(edit, { shown: html, readAt: updatedAt, open: edit.open + 1 }))
+  const readAt = heldFrame(frameId)?.updatedAt ?? 0
+  const edit = edits.get(frameId) ?? { readAt, saved: Promise.resolve(), open: 0 }
+  edits.set(frameId, Object.assign(edit, { readAt, open: edit.open + 1 }))
   sayTyping(frameId)
   let over = false
   return () => {
@@ -71,110 +68,88 @@ export function beginTextEdit(frameId: string): () => void {
   }
 }
 
-/** Whether text is edited in the frame. */
-export const isTextEdited = (frameId: string) => edits.has(frameId)
-
-/** Whether the runtime shows this document in a text edit already, however it is written. */
-export function showsAlready(frameId: string, html: string): boolean {
+/** The runtime shows this document, made from this HTML of the frame's. */
+export function noteShown(frameId: string, html: string) {
   const edit = edits.get(frameId)
-  return !!edit && sameDocument(edit.shown, html)
-}
-
-/** The runtime shows this document in a text edit now, with the open text as it was there, if it has said `more` of it
- *  since the document was made. */
-export function noteShown(frameId: string, html: string, more: boolean) {
-  const edit = edits.get(frameId)
-  if (!edit) return
-  const { text } = edit
-  const kept = more && text?.said !== undefined && rewriteElement(html, text.id, text.said)
-  edit.shown = typeof kept === 'object' ? kept.html : html
-  if (isUnread(frameId) || heldFrame(frameId)?.html !== html) return
+  if (!edit || isUnread(frameId) || heldFrame(frameId)?.html !== html) return
   noteRead(edit, frameId)
   /* the runtime has closed it, or it is there again */
-  if (text?.lost) edit.text = undefined
+  if (edit.text?.lost) edit.text = undefined
 }
 
 function noteRead(edit: TextEdit, frameId: string) {
   if (!isUnread(frameId)) edit.readAt = heldFrame(frameId)?.updatedAt ?? edit.readAt
 }
 
-/** The runtime has given the text just opened this id. Returns the document it shows. */
-export function nameText(frameId: string, { id, selector }: Pick<NamedText, 'id' | 'selector'>): string | undefined {
+/** The runtime has given the text just opened this id, in the document `shown`. Returns that document with it. */
+export function nameText(frameId: string, { id, selector }: NamedText, shown: string): string {
+  const stamped = stampElement(shown, selector, id)
   const edit = edits.get(frameId)
   const frame = heldFrame(frameId)
-  if (!edit || !frame) return
-  const text: OpenText = { frameId, id }
-  edit.text = text
-  const named = sameBody(edit.shown, frame.html) ? stampElement(frame.html, selector, id) : null
-  edit.shown = stampElement(edit.shown, selector, id) ?? edit.shown
-  if (named === null) lose(text)
-  else {
-    noteRead(edit, frameId)
-    text.unnamed = { selector, version: edit.readAt }
-    text.named = { selector, html: frame.html }
-    useStore.getState().patchFrameLocal(frameId, { html: named })
-    save(edit, text)
+  if (edit && frame) {
+    const text: OpenText = { frameId, id }
+    edit.text = text
+    const { html } = frame
+    const named = html === shown ? stamped : sameBody(html, shown) ? stampElement(html, selector, id) : null
+    if (named === null) lose(text)
+    else {
+      noteRead(edit, frameId)
+      text.unnamed = { selector, version: edit.readAt }
+      text.named = { selector, html }
+      useStore.getState().patchFrameLocal(frameId, { html: named })
+      save(edit, text)
+    }
   }
-  return edit.shown
+  return stamped ?? shown
 }
 
 /** Whether a file is written out in the markup, such as an image dragged in from another page. */
 const holdsFile = (markup: string) => newInlineData(markup).length > 0
 
-/** A text says something else now. Returns the frame's HTML with it, and the document shown with it where that is known;
- *  `whole` when it can only be saved with its document, and undefined when it is not saved. */
+/** A text says something else now. Returns the frame's HTML without and with that, if it has this text; `whole` when it
+ *  can only be saved with its document. */
 export function saveText(
   frameId: string,
   { id, html: markup, was }: TextMarkup,
   discrete: boolean,
-): { html: string; shown?: string } | 'whole' | undefined {
-  const frame = heldFrame(frameId)
-  if (!frame) return
+): TextChange | 'whole' | undefined {
   /* a busy runtime can say it after its edit counts as over */
   const edit = edits.get(frameId)
-  if (edit) sayTyping(frameId)
   const text: OpenText = edit?.text?.id === id ? edit.text : { frameId, id }
-  text.said = markup
+  /* the canvas has been left, and only the server has the frame */
+  if (!useStore.getState().canvas) return void save(edit, text, { html: markup, was })
+  const frame = heldFrame(frameId)
+  if (!frame) return
+  if (edit) sayTyping(frameId)
   const change = rewriteElement(frame.html, id, markup)
   /* markup the browser reads as something else, such as a link inside a link */
   if (change === 'malformed') return 'whole'
   /* The server puts an address in place of a file (server/frameAssets.ts): an undo of this text alone would not find it
      as it was sent. */
   if (typeof change === 'object' && (holdsFile(change.before) || holdsFile(change.after))) return 'whole'
-  let shown: string | undefined
-  if (edit) {
-    edit.text = text
-    const there = edit.shown === frame.html ? change : rewriteElement(edit.shown, id, markup)
-    if (typeof there === 'object') shown = edit.shown = there.html
-  }
+  if (edit) edit.text = text
   if (text.lost) return void tellUnsaved()
-  if (change === 'gone') {
-    /* the server says whether it is */
-    save(edit, text, { html: markup })
-    return { html: frame.html, shown }
+  /* the server says whether it is */
+  if (change === 'gone') return void save(edit, text, { html: markup })
+  const { html, before, after } = change
+  if (!sameText(before, after)) {
+    if (!sameText(was, before)) tellReplaced()
+    recordElement({ frameId, elementId: id, before, after, named: text.named }, discrete)
+    useStore.getState().patchFrameLocal(frameId, { html: withUsedFonts(html) })
+    save(edit, text, { html: after, was: before })
   }
-  const { before, after } = change
-  if (sameText(before, after)) return { html: frame.html, shown }
-  if (!sameText(was, before)) tellReplaced()
-  const html = withUsedFonts(change.html)
-  recordElement({ frameId, elementId: id, before, after, named: text.named }, discrete)
-  useStore.getState().patchFrameLocal(frameId, { html })
-  save(edit, text, { html: after, was: before })
-  return { html, shown }
+  return { from: frame.html, to: html }
 }
 
-/** The runtime has changed its document, which now says `changed`. Whether that may be saved whole: during a text edit
- *  the frame can say more by now than the document it was made from, and saving it would take that out again. */
-export function takesDocument(frameId: string, changed: string): boolean {
-  const edit = edits.get(frameId)
+/** Whether a document made in the runtime from `before` may be saved whole. During a text edit the frame can say more by
+ *  now, or the runtime show a newer one already, and saving it would take that out again. */
+export function takesDocument(frameId: string, before: string | undefined): boolean {
   const frame = heldFrame(frameId)
-  if (!edit || !frame) return true
+  if (!frame || !edits.has(frameId)) return true
   sayTyping(frameId)
-  const madeFrom = edit.shown
-  edit.shown = changed
   /* a font just chosen is linked in the frame before it is in the document shown */
-  const isFrame = () => sameDocument(madeFrom, frame.html) || sameDocument(withUsedFonts(madeFrom), frame.html)
-  if (!isUnread(frameId) && isFrame()) return true
+  const isFrame = (html: string) => sameDocument(html, frame.html) || sameDocument(withUsedFonts(html), frame.html)
+  if (before !== undefined && !isUnread(frameId) && isFrame(before)) return true
   tellUnsaved()
   return false
 }

@@ -1,5 +1,5 @@
 import { runOperation } from '../workBudget.ts'
-import { checkpoint } from '../journal.ts'
+import { atomic, detached, transaction } from '../journal.ts'
 import { store } from '../store.ts'
 import * as persist from '../db/persist.ts'
 import { FRAME_COMMENT_SELECTOR } from '../../shared/comments.ts'
@@ -17,7 +17,8 @@ import { stampOne } from '../frameChange/stampElement.ts'
 import { frameHoldsElement } from '../frameElement.ts'
 import { loadedHtmlLength } from '../frameHtml.ts'
 import { frameSnapshots } from '../frameSnapshot.ts'
-import { broadcast, dropKey, resolveActor } from './effects.ts'
+import { NotSaved } from '../notSaved.ts'
+import { broadcast, dropKey, edit, resolveActor, stored } from './effects.ts'
 import { locateComment, loadedComment } from './commentLog.ts'
 import { isFrameStreaming } from './playback.ts'
 
@@ -57,8 +58,9 @@ const unsavedStamps = new Map<string, { ids: Set<string>; write?: Promise<void> 
 /** Resolves true once `id` is in a stored copy of the frame: at once for an
  *  id that was never pending, else after the write that carries it (a write
  *  already out is waited for; one that failed is retried once by this
- *  caller). False when the frame is gone or the write fails. */
-async function stampSaved(frameId: string, id: string): Promise<boolean> {
+ *  caller). False when the frame is gone or the write fails. Whoever types in the text sends it again instead: what
+ *  they type goes nowhere without the id. */
+async function stampSaved(frameId: string, id: string, typist?: Actor): Promise<boolean> {
   let tried = false
   for (;;) {
     const pending = unsavedStamps.get(frameId)
@@ -68,6 +70,7 @@ async function stampSaved(frameId: string, id: string): Promise<boolean> {
       continue
     }
     const frame = store.getFrame(frameId)
+    if (tried && frame && typist) throw new NotSaved(undefined, { resend: true })
     if (tried || !frame) return false
     tried = true
     /* the row is taken from the frame as it is now: every stamp so far goes in */
@@ -152,24 +155,25 @@ async function keepStamp(
   if (!stamped) return undefined
   const { id, html } = stamped
   if (html === undefined) {
-    if (!(await stampSaved(frameId, id))) return undefined
+    if (!(await stampSaved(frameId, id, typist))) return undefined
     /* the frame may have been deleted while the write was awaited */
     const current = store.getFrame(frameId)
     return current ? { id, frame: current } : undefined
   }
-  const next = store.updateFrame(frameId, { html }, by, { annotation: true, sameContent: !!typist })
-  if (!next) return undefined
   const pending = unsavedStamps.get(frameId) ?? { ids: new Set<string>() }
   pending.ids.add(id)
   unsavedStamps.set(frameId, pending)
-  /* a sub-commit: the stamp is an annotation that stands whatever becomes of the request
+  /* an operation of its own: the stamp is an annotation that stands whatever becomes of the request
      (it goes to disk here, before anything names it), and nothing is held across the write */
-  checkpoint()
-  if (!(await stampSaved(frameId, id))) return undefined
+  const next = await detached(() =>
+    transaction(async () => store.updateFrame(frameId, { html }, by, { annotation: true, sameContent: !!typist })),
+  )
+  if (!next || !(await stampSaved(frameId, id, typist))) return undefined
   /* deleted meanwhile: an update now would put it back on every screen */
   if (!store.getFrame(frameId)) return undefined
   const actor = typist ?? resolveActor({ name: by, kind: 'user' })
-  broadcast(next.canvasId, { type: 'frame:updated', frame: next, actor })
+  /* outside the request as well: a browser that did not hear of it would save the frame at the version before */
+  detached(() => broadcast(next.canvasId, { type: 'frame:updated', frame: next, actor }))
   return { id, frame: next }
 }
 
@@ -307,18 +311,8 @@ export async function backfillElementIds(
         }
       })
       try {
-        for (const { comment, id } of found) {
-          if (reanchored(comment)) continue
-          comment.elementId = id
-          await persist.saveCommentNow(comment)
-          broadcast(comment.canvasId, { type: 'comment', comment })
-          counts.stamped++
-        }
-        for (const comment of lost) {
-          if (reanchored(comment)) continue
-          await persist.saveCommentNow(comment)
-          counts.lost++
-        }
+        for (const { comment, id } of found) if (await anchorTo(comment, id)) counts.stamped++
+        for (const comment of lost) if (await anchorTo(comment)) counts.lost++
       } catch (err) {
         counts.failed += found.length + lost.length
         console.error(`[comments] element id backfill: frame ${frameId} not written, left for the next boot:`, err)
@@ -333,12 +327,17 @@ const STAMPED_CHARS_PER_WRITE = 2_000_000
 const stampsPerWrite = (frame: Frame) =>
   Math.min(MAX_STAMPS_PER_WRITE, Math.ceil(STAMPED_CHARS_PER_WRITE / Math.max(1, loadedHtmlLength(frame))))
 
-/* a thread moved while the backfill awaited a write: the move replaced the
-   comment in the log and saved its new anchor (spending the selector), so
-   the object the backfill holds is stale and writing it would undo the move */
-function reanchored(comment: ElementComment): boolean {
-  return loadedComment(comment.id) !== comment
-}
+/** Store a comment on the element its selector named, or on none (`persist.saveComment` spends the
+ *  selector). False for a thread moved while the backfill awaited a write: the move replaced the
+ *  comment in the log and saved its new anchor, so the object the backfill holds is stale and
+ *  writing it would undo the move. */
+const anchorTo = atomic(async (comment: ElementComment, elementId?: string): Promise<boolean> => {
+  if (loadedComment(comment.id) !== comment) return false
+  if (elementId) edit(comment).elementId = elementId
+  stored.saveComment(comment)
+  if (elementId) broadcast(comment.canvasId, { type: 'comment', comment })
+  return true
+})
 
 /** The element ids of several positional selectors in one frame (the boot backfill): every
  *  stamp made into the frame's HTML, then one annotation write, shown to the room when its

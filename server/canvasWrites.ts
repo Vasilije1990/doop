@@ -58,7 +58,7 @@ import { appendWithWorker, settleWithWorker, type InlineChunk } from './frameStr
 import { inOrder, writesAhead } from './frameChange/order.ts'
 import { onlyInPlace } from './frameChange/place.ts'
 import { frameAssets, INLINE_REFUSAL } from './frameAssets.ts'
-import { refuseWhileTyping } from './frameInUse.ts'
+import { refuseOverTyping } from './frameInUse.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 import { componentReuseNotes } from './reuseNotes.ts'
 import * as propagation from './propagation.ts'
@@ -74,7 +74,7 @@ import {
   storedHtmlOf,
   submittedText,
 } from './inlineData.ts'
-import { withoutNul } from '../shared/nulBytes.ts'
+import { storable } from '../shared/storableText.ts'
 import { inTransaction, transaction } from './journal.ts'
 import { updateFrameMeta, type FrameMetaPatch } from './pageTools.ts'
 import { store } from './store.ts'
@@ -863,8 +863,8 @@ export function runCanvasWrite<const C extends CanvasWrite>(
   canvasId: string,
   submitted: C,
 ): Promise<CanvasWriteResult<C>> {
-  /* before any host sees it: Postgres stores no U+0000, and a frame that held one never saved */
-  const command = withoutNul(submitted)
+  /* before any host sees it: a frame that held what Postgres cannot never saved */
+  const command = storable(submitted)
   try {
     checkCommand(canvasId, command)
     const committing = pendingPropertyCommit(canvasId)
@@ -1012,12 +1012,6 @@ function checkComponentFiles(canvasId: string, command: CanvasWrite) {
   }
 }
 
-/** Whether an agent puts a design of its own in place of the frame's. */
-function replacesDesign(command: CanvasWrite): boolean {
-  if (command.type === 'write-frame') return !!command.replace
-  return command.type === 'append-frame-html' && !!command.start && command.actor.kind === 'agent'
-}
-
 /** What the caller asserts, checked as the write starts: the frame is on `canvasId`, and still
  *  at `ifUpdatedAt`. A frame that is not there is the handler's to answer, as before.
  *
@@ -1037,7 +1031,7 @@ function checkCommand(canvasId: string, command: CanvasWrite) {
   const frame = store.getFrame(command.frameId)
   if (!frame) return
   if (frame.canvasId !== canvasId) throw new CanvasMismatchError(canvasId, command.frameId)
-  if (replacesDesign(command)) refuseWhileTyping(frame)
+  refuseOverTyping(command)
   /* the editor sends a text that has a file in it with its whole document */
   if (command.type === 'edit-element' && newInlineData(command.html, () => storedHtmlOf(frame)).length)
     throw new WriteRefusedError(INLINE_REFUSAL)

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Frame, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, frameBarrier, pagePerTest } from './browser'
+import type { DocumentStamp } from '../src/frame-runtime/protocol'
 import type { TextFormatCommand } from '../src/lib/richText'
 import type { ElementInfo, StylePatch } from '../src/lib/frameBridge'
 
@@ -13,8 +14,8 @@ type Fixture = {
     /** of a text given an id */
     id?: string
     selector?: string
-    /** how many edits have been sent, with this one */
-    edit?: number
+    /** the document it is about, and how many edits have been sent, with this one */
+    about?: DocumentStamp
     /** the open text alone, in an edit that changed nothing else */
     text?: { id: string; html: string; was: string }
     /** a document that was not shown */
@@ -155,10 +156,10 @@ describe.skipIf(!findBrowserPath())('rich text editing', { timeout: 30_000 }, ()
     const design = (says: string) => `${ABOVE}<main>${text(says)}<p id="other">After</p></main>`
     /** shows a document that holds the edits up to `basis`, and says how the runtime answers */
     async function show(html: string, basis = 0) {
-      const before = (await heard('doop:shown')).length
+      const before = (await heard('doop:html-result')).length
       await send({ type: 'doop:html', html, basis, reqId: 'newer' })
-      await expect.poll(async () => (await heard('doop:shown')).length).toBe(before + 1)
-      return (await heard('doop:shown'))[before]!
+      await expect.poll(async () => (await heard('doop:html-result')).length).toBe(before + 1)
+      return (await heard('doop:html-result'))[before]!
     }
     async function expectClosed() {
       await expect.poll(async () => (await heard('doop:active')).at(-1)).toMatchObject({ gone: true })
@@ -186,8 +187,8 @@ describe.skipIf(!findBrowserPath())('rich text editing', { timeout: 30_000 }, ()
 
     it('goes on from what somebody else has made of the text, once all that was typed is saved', async () => {
       await render(design('Hello'))
-      const { edit } = await edited(() => page.keyboard.type('Summer'))
-      await show(design('Winter<br>s<b>ale</b>'), edit)
+      const { about } = await edited(() => page.keyboard.type('Summer'))
+      await show(design('Winter<br>s<b>ale</b>'), about!.edits)
       const typed = await edited(() => page.keyboard.type('time'))
       expect(typed.text).toMatchObject({
         html: text('Wintertime<br>s<b>ale</b>', ' data-doop-text=""'),
@@ -212,26 +213,26 @@ describe.skipIf(!findBrowserPath())('rich text editing', { timeout: 30_000 }, ()
       ['was locked', `<main>${text('Summer', ' data-doop-locked=""')}</main>`],
     ])('closes a text that %s', async (_what, body) => {
       await render(design('Hello'))
-      const { edit } = await edited(() => page.keyboard.type('Summer'))
-      await show(body, edit)
+      const { about } = await edited(() => page.keyboard.type('Summer'))
+      await show(body, about!.edits)
       await expectClosed()
     })
 
     it('opens a text again that has lost its id, once and only before anything is typed in it', async () => {
       const unnamed = `<p id="text" style="${STYLE}">Hello</p>`
       await render(unnamed)
-      await show(unnamed, (await heard('doop:text-named'))[0]!.edit)
+      await show(unnamed, (await heard('doop:text-named'))[0]!.about!.edits)
       const [first, second] = await heard('doop:text-named')
       expect(second!.id).not.toBe(first!.id)
       expect((await heard('doop:active')).at(-1)).toMatchObject({ hit: { elementId: second!.id } })
-      await show(unnamed, second!.edit)
+      await show(unnamed, second!.about!.edits)
       await expectClosed()
     })
 
     it('refuses one without an edit made outside the text', async () => {
       await render(design('Hello'))
-      const { edit } = await edited(() => ask('doop:style', { selector: '#other', styles: { color: 'blue' } }))
-      expect(await show(design('Winter'), edit! - 1)).toMatchObject({ outdated: true })
+      const { about } = await edited(() => ask('doop:style', { selector: '#other', styles: { color: 'blue' } }))
+      expect(await show(design('Winter'), about!.edits - 1)).toMatchObject({ outdated: true })
       expect(await frame.$eval('#text', (text) => text.textContent)).toBe('Hello')
       expect(await frame.$eval('#other', (other) => (other as HTMLElement).style.color)).toBe('blue')
     })

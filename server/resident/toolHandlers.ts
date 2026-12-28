@@ -34,7 +34,7 @@ import {
   noteFrameScreenshot,
   unverifyFrame,
 } from '../changeChecks.ts'
-import { savepoint } from '../journal.ts'
+import { afterCommit, keep, savepoint } from '../journal.ts'
 import { createDocument, saveDocument } from '../agentDocuments.ts'
 import { readDesign, rewriteFrame, versionRead } from '../frameRewrite.ts'
 import { COMPONENT_TOOL_NAMES, componentWriteNotes, libraryFeatureEvent, runComponentTool } from '../componentTools.ts'
@@ -349,9 +349,9 @@ export async function runResidentTool(
         const committed = await rewriteFrame(f, { actor, surface: 'resident', version: input.version }, (ifUpdatedAt) =>
           saveDocument(f, { html, actor, surface: 'resident', ifUpdatedAt }),
         )
-        /* the draft stays for another try */
+        /* the draft stays for another try, also when the new design is not stored */
         if (!committed.ok) return fail('inline' in committed ? committed.inline : 'frame not found on this canvas')
-        runState.rewriteDrafts.delete(input.frame_id)
+        afterCommit(() => runState.rewriteDrafts.delete(input.frame_id))
         noteFrameChange(runState, input.frame_id)
         return ok(
           [
@@ -423,6 +423,7 @@ export async function runResidentTool(
           ? (raw.quality as imageGen.ImageQuality)
           : undefined
         const image = await imageGen.generateImage(runState.payerId, { prompt, aspect, quality })
+        keep()
         const asset = await assets.createAsset(image.buf, {
           canvasId,
           ...(runState.payerId ? { ownerId: runState.payerId } : {}),

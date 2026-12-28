@@ -18,25 +18,6 @@ export interface ElementGeometry {
   canAlign: boolean
 }
 
-/** the element's positional selector: the editor's own selection language. Without `byId` it counts down from the body
- *  whatever HTML ids it passes, which a design can use twice */
-export function cssPath(el: Element | null, byId = true): string {
-  const parts: string[] = []
-  while (el && el.nodeType === 1 && el !== el.ownerDocument.documentElement) {
-    if (byId && el.id) {
-      parts.unshift('#' + CSS.escape(el.id))
-      break
-    }
-    let nth = 1
-    for (let s = el.previousElementSibling; s; s = s.previousElementSibling) {
-      if (s.tagName === el.tagName) nth++
-    }
-    parts.unshift(CSS.escape(el.localName) + ':nth-of-type(' + nth + ')')
-    el = el.parentElement
-  }
-  return parts.join(' > ')
-}
-
 /* The element's own turn, in degrees clockwise: its rotate property plus
    the angle its transform carries, when that transform is a plain 2D turn
    (a scale may ride along; a skew, a flip or a 3D turn makes it null). The

@@ -18,10 +18,11 @@ page: [INDEX.md](INDEX.md).
   against the older version is still a conflict, while agents reading `updatedBy`/`updatedAt` for
   who is mid-edit are not told a commenter just edited the frame. Every annotation writer (stamps,
   token and theme renames, component markup written out again) on both hosts files it so.
+  A stamp that is stored stays, and the room is told of it, also when the request it was made for is refused.
   A positional path that does not resolve in the saved HTML (a script-made element, a frame
   mid-stream) is refused, and a comment falls back to the frame at its point. The frame runtime's
-  probe reports an existing id as `elementId`; its positional `cssPath` is now only the editor's
-  internal selection language.
+  probe reports an existing id as `elementId`; a positional path is only the editor's internal
+  selection language, and `elementPath` (`shared/elementPath.ts`) is the one function that writes it.
 - Element links use `/c/<canvasId>?frame=<frameId>&element=<data-doop-id>` (no selector form,
   and no backwards compatibility for the old one). `src/lib/elementLink.ts` owns copying from the
   element menu and Layers menu, stamping first when the element has no id; `Stage.tsx`
@@ -48,12 +49,16 @@ page: [INDEX.md](INDEX.md).
   `richText.browser.test.ts`. Opening a text edit hands the page's keyboard to the frame
   (`enterEdit` in `frame/useFrameEditing.ts` focuses the iframe): the double-click lands on the shield, and
   the sandboxed document's own `focus()` on the text often cannot take the keyboard without a click
-  of its own, so typed letters ran the canvas's tool keys (T, R…). Tests:
+  of its own, so typed letters ran the canvas's tool keys (T, R…). What a double-click opens is looked for
+  in the document the frame shows then: when it gets another one before that is open, nothing opens (the
+  `open` turn in `src/lib/frameSession.ts`). Tests:
   `textEditTyping.browser.test.ts`, the double-click case in `drawingShapes.browser.test.ts`.
 - What is typed in a text is saved as that one element (`src/lib/textEdits.ts`, `src/frame-runtime/save.ts`), so what
-  others change in the rest of the frame meanwhile stays. It goes once the typing pauses. The element is named by its
-  `data-doop-id`. A text without one gets it as it is opened: the runtime picks the id and says where the text stands
-  (`text-named`; a path counted from the body, since a design may repeat an HTML id).
+  others change in the rest of the frame meanwhile stays. It goes once the typing pauses, and at once when the tab, the
+  canvas or its page is left: the runtime sends what it has not sent yet as its document goes, and the frame's session
+  hears it out (`connect` in `src/lib/frameSession.ts`). Only a reload can still be faster than that. The element is
+  named by its `data-doop-id`. A text without one gets it as it is opened: the runtime picks the id and says where the
+  text stands (`text-named`; a path counted from the body, since a design may repeat an HTML id).
   `PATCH /api/frames/:id/elements/:elementId` (`server/routes/frameElements.ts`, the
   `edit-element` canvas write, `shared/elementEdit.ts`) takes what the element says now (`html`), what it said before
   (`was`) and, until the server has given it its id, that place with the version this editor read (`at`). Nothing is
@@ -84,14 +89,17 @@ page: [INDEX.md](INDEX.md).
   button in a `<p>`), one with a file written out in it (an image dragged in from another page, which the server puts an
   address in place of), and the first one after a save that failed, whose change the server has not got.
   `src/lib/saveTurns.ts` keeps the saves in the order they were made: an element's waits for the answer to the one
-  before it, and goes out at once when the page is left (`src/lib/leaving.ts`).
+  before it, and goes out at once when the page is left (`src/lib/leaving.ts`). One that the server could not store (a
+  503 with `Retry-After`: nothing was written) is sent again as it was, up to five times in all, while the later ones wait
+  behind it, and also at once when the page is left. After that the person is told that it was not saved.
   Undo and redo (`element` entries in `history/entries.ts`) send what the element says now as `was`: once it says
   something else, or is gone, nothing is changed and a notice says why. Undoing from the canvas ends an open text edit
   first, except for a layer rename. The room is told that somebody types (`typing`), so that no agent redesigns the frame
   meanwhile ([agents.md](agents.md)). Tests: `textEdits.test.ts`, `overlappingEdits.browser.test.ts` (a person and an
   agent in one frame), the newer documents in `richText.browser.test.ts` (the runtime alone),
   `rewriteElement.browser.test.ts` (the page and the server come to the same document),
-  `frameElements.server.test.ts`, `elementEdit.fast.test.ts`, `saveTurns.fast.test.ts`.
+  `frameElements.server.test.ts`, `frameElements.test.ts` (saves that are not stored, on both kinds of canvas),
+  `elementEdit.fast.test.ts`, `saveTurns.fast.test.ts`.
 - Page links are `/c/<canvasId>?page=<pageId>` (`src/lib/pageLink.ts`, pure). `openingPageId` opens
   the linked frame's page, then the named page, then the default (the first page, or a library's
   components page). Missing targets fall through. When a link names no page, frame, element or
@@ -305,6 +313,15 @@ page: [INDEX.md](INDEX.md).
 
 ## Selection, stacking and commands
 
+- Picked elements: the store alone knows what is picked (`selectedElement`, `selectedElements`), whoever picked
+  it: a click, a Layers row, a link, ⌘G, the caret of a text edit. `frame/useFrameSelection.ts` turns a click into a
+  pick and has the frame's session ([app-shell.md](app-shell.md)) measure the picked elements after every change of
+  the document. Outlines, grips and the formatting bar are drawn from those measurements. The answer to a click counts
+  only while the selection is the one the click left (`holdSelection`), so a late answer never takes a newer pick back.
+  An element that a change removed is let go without a word; one that a link or a Layers row names and the document has
+  not got opens the frame's Inspector and says so. A chunk of a stream that was sent before the server had a change made
+  here (the copy ⌘D made) does not take the pick away. Tests: `changedMeanwhile.browser.test.ts`,
+  `frameHover.browser.test.ts`, `drawingMove.browser.test.ts`, `elementContextMenu.browser.test.ts`.
 - Each canvas visit owns an editor session (`src/lib/editorSession.ts`). `CanvasPage` opens it
   before connecting and disposes it on exit, including when returning to the same canvas.
   Start an async command with `beginMutation` in `src/lib/editorMutation.ts`. Its `submit`

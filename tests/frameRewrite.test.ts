@@ -4,23 +4,11 @@ import { Piscina } from 'piscina'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor, Frame } from '../shared/types.ts'
 import type { Conn } from '../server/realtime/rooms.ts'
+import { changeOnItsWay } from './support/refusedChange.ts'
 
 /* access reads from the server's memory: there is no database here */
 vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
-vi.mock('../server/db/persist.ts', () => ({
-  readTasks: async () => ({ tasks: [], feedback: [] }),
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveFrameNow: async () => {},
-  saveCanvas: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  readComments: async () => [],
-  hasOpenAgentComments: async () => false,
-  saveActivity: () => {},
-  saveFrameVersion: () => {},
-  saveComponent: () => {},
-}))
+vi.mock('../server/db/persist.ts', async () => (await import('./support/persistStandIn.ts')).persistStandIn())
 vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 
 const actions = await import('../server/actions.ts')
@@ -28,7 +16,7 @@ const { store } = await import('../server/store.ts')
 const { buildMcpServer } = await import('../server/mcp.ts')
 const { execTool, newRunState } = await import('../server/resident.ts')
 const { joinConnection, leaveConnection } = await import('../server/realtime/rooms.ts')
-const { detached } = await import('../server/journal.ts')
+const { detached, keep, transaction } = await import('../server/journal.ts')
 
 /* An agent's rewrite of a whole frame (server/frameRewrite.ts): it lands on the design the agent has read, and on
    nothing else. */
@@ -309,6 +297,83 @@ describe('over MCP', () => {
     })
   })
 
+  /* somebody else's change that Postgres did not take: memory showed it until then */
+  describe('after a change that was undone', () => {
+    const bob: Actor = { name: 'Bob', kind: 'user', color: '#0a7' }
+    const moved = (frame: Frame, x: number) => actions.updateFrame(frame.id, { x }, bob)
+    /** Does something that is not undone with what is under it. */
+    const stored = (work: () => unknown) =>
+      transaction(async () => {
+        keep()
+        work()
+      })
+
+    it('still needs no version for what the agent alone has made', async () => {
+      await call('create_frame', { canvas_id: canvasId, name: 'Own', html: LAUNCH })
+      const frame = store.getCanvas(canvasId)!.frames.at(-1)!
+      const other = changeOnItsWay(canvasId, () => change(frame, 'Launch', 'Summer sale'))
+      await other.refuse()
+      expect(frame.html).toBe(LAUNCH)
+      moved(frame, 400)
+      expect((await rewrite(frame)).refused).toBe(false)
+    })
+
+    it.each([
+      ['a design that was undone', async () => {}],
+      ['one that somebody has moved, which stays', (frame: Frame) => stored(() => moved(frame, 200))],
+    ])('refuses the version of %s, also once the frame is past it', async (_what, onTop) => {
+      const frame = adasFrame()
+      const other = changeOnItsWay(canvasId, () => change(frame, 'Launch', 'Summer sale'))
+      const over = onTop(frame)
+      const { version, html } = await read(frame)
+      expect(html).toContain('Summer sale')
+      await other.refuse()
+      await over
+      expect((await rewrite(frame, version)).refused).toBe(true)
+      moved(frame, 400)
+      expect(Number(version)).toBeLessThan(frame.updatedAt)
+      const refusal = await rewrite(frame, version)
+      expect(refusal.refused).toBe(true)
+      expect(refusal.text).toContain('It now has: <h1>Launch</h1>')
+      expect(frame.html).toBe(LAUNCH)
+      expect((await rewrite(frame, (await read(frame)).version)).refused).toBe(false)
+    })
+
+    it('takes a design read at a move that was undone', async () => {
+      const frame = adasFrame()
+      const other = changeOnItsWay(canvasId, () => moved(frame, 400))
+      const { version } = await read(frame)
+      await other.refuse()
+      expect(Number(version)).toBeGreaterThan(frame.updatedAt)
+      expect((await rewrite(frame, version)).refused).toBe(false)
+    })
+
+    it('never takes its version for that of the change that somebody makes next', async () => {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now())
+      const frame = adasFrame()
+      const other = changeOnItsWay(canvasId, () => change(frame, 'Launch', 'Summer sale'))
+      const { version } = await read(frame)
+      await other.refuse()
+      change(frame, 'From $10', 'From $20', bob)
+      const refusal = await rewrite(frame, version)
+      expect(refusal.refused).toBe(true)
+      expect(frame.html).toContain('From $20')
+    })
+
+    it('counts what somebody has stored on top of it as theirs', async () => {
+      const frame = adasFrame()
+      const { version } = await read(frame)
+      const other = changeOnItsWay(canvasId, () => actions.updateFrame(frame.id, { name: 'Landing' }, ada))
+      const written = stored(() => change(frame, 'Launch', 'Summer sale', bob))
+      await other.refuse()
+      await written
+      expect(frame).toMatchObject({ name: 'Hero', html: expect.stringContaining('Summer sale') })
+      const refusal = await rewrite(frame, version)
+      expect(refusal.text).toContain('this frame was changed by Bob')
+      expect((await rewrite(frame, (await read(frame)).version)).refused).toBe(false)
+    })
+  })
+
   describe('while somebody is typing in the frame', () => {
     it('is refused until they are done, and small edits are not', async () => {
       const frame = adasFrame()
@@ -391,6 +456,24 @@ describe('by the Doop Agent', () => {
 
     const named = /with version "(\d+)"/.exec(refusal.text)?.[1]
     expect((await run('commit_frame_rewrite', { frame_id: frame.id, version: named })).refused).toBe(false)
+    expect(frame.html).toContain('Redesigned')
+  })
+
+  it('keeps the draft of a rewrite that is not stored, to commit again', async () => {
+    const frame = adasFrame()
+    const { run } = agent()
+    const version = versionIn((await run('get_frame_html', { frame_id: frame.id })).text)
+    await run('begin_frame_rewrite', { frame_id: frame.id })
+    await run('append_frame_rewrite', { frame_id: frame.id, chunk: LONG })
+
+    const other = changeOnItsWay(canvasId)
+    const committing = run('commit_frame_rewrite', { frame_id: frame.id, version })
+    await expect.poll(() => frame.html).toContain('Redesigned')
+    await other.refuse()
+    expect((await committing).refused).toBe(true)
+    expect(frame.html).toBe(LAUNCH)
+
+    expect((await run('commit_frame_rewrite', { frame_id: frame.id, version })).refused).toBe(false)
     expect(frame.html).toContain('Redesigned')
   })
 })
