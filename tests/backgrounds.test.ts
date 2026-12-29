@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { BackgroundEntry, BrowseOptions } from '../server/assets/backgrounds.ts'
 
@@ -64,6 +64,18 @@ const CATALOG: BackgroundEntry[] = [
 ]
 
 const ORIGIN = 'https://doop.test'
+
+const store = (...entries: BackgroundEntry[]) =>
+  db.insert(backgrounds).values(
+    entries.map(({ avg_color, text_zone, created_at, ...rest }) => ({
+      ...rest,
+      avgColor: avg_color,
+      textZone: text_zone,
+      createdAt: created_at,
+    })),
+  )
+
+beforeEach(async () => void (await db.delete(backgrounds)))
 
 describe('picking backgrounds', () => {
   const browse = (opts: BrowseOptions, library = CATALOG) => pickBackgrounds(library, opts, ORIGIN)
@@ -147,17 +159,11 @@ describe('/bg key mapping', () => {
 })
 
 describe('the library in Postgres', () => {
-  const stored = ({ avg_color, text_zone, created_at, ...rest }: BackgroundEntry) => ({
-    ...rest,
-    avgColor: avg_color,
-    textZone: text_zone,
-    createdAt: created_at,
-  })
   const ids = async () => (await browseBackgrounds({}, ORIGIN))?.results.map((r) => r.id)
 
   it('is read by each request, without the images that are off', async () => {
     expect(await ids()).toBeUndefined()
-    await db.insert(backgrounds).values([entry({ id: 'on' }), entry({ id: 'off', enabled: false })].map(stored))
+    await store(entry({ id: 'on' }), entry({ id: 'off', enabled: false }))
     expect(await ids()).toEqual(['on'])
     await db.delete(backgrounds)
     expect(await ids()).toBeUndefined()
@@ -169,13 +175,12 @@ describe('the library in Postgres', () => {
     expect(seeded).toBeGreaterThan(100)
     await seedBackgrounds()
     expect(await db.$count(backgrounds)).toBe(seeded)
-    await db.delete(backgrounds)
-    await db.insert(backgrounds).values(CATALOG.map(stored))
   })
 })
 
 describe('list_backgrounds MCP tool', () => {
   it('is registered, filters by enum, and returns css with the results', async () => {
+    await store(...CATALOG)
     const server = buildMcpServer('Test Owner', 'test-owner-id')
     const client = new Client({ name: 'doop-backgrounds-test', version: '1.0.0' })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
@@ -214,7 +219,6 @@ describe('list_backgrounds MCP tool', () => {
   })
 
   it('tells the agent to draw CSS when the library is empty', async () => {
-    await db.delete(backgrounds)
     const server = buildMcpServer('Test Owner', 'test-owner-id')
     const client = new Client({ name: 'doop-backgrounds-test', version: '1.0.0' })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
