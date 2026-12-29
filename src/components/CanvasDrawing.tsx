@@ -1,6 +1,8 @@
 import {
+  memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +14,7 @@ import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
+import { cn } from '../lib/utils'
 import { isDrawingTool, resolvePointerAction, type DrawingTool } from '../lib/tools'
 import { gesture } from '../lib/gesture'
 import { endOpenTextEdit, textEditUnder } from '../lib/textToolTarget'
@@ -25,8 +28,11 @@ import { Textarea } from './ui/textarea'
 import {
   defaultDrawing,
   drawingBounds,
+  drawingElement,
+  drawingShown,
   drawingTarget,
   nearestPathAnchor,
+  onPixelGrid,
   pathData,
   pathDrawing,
   saveDrawing,
@@ -48,6 +54,42 @@ interface Draft {
   verdicts?: Map<string, { html: string; verdict: ReturnType<typeof htmlVerdict> }>
 }
 
+/** A finished drawing on its way into its frame. */
+interface Landing {
+  id: number
+  drawing: Drawing
+  target: DrawingTarget
+  /* a frame drawn around shapes stays see-through, or its white would hide them */
+  around: boolean
+}
+
+/** The drawings let go but not in their frames yet. Saving one and loading its frame's document take a moment, and
+ *  nothing else would show it meanwhile. */
+function useLandings() {
+  const [landings, setLandings] = useState<Landing[]>([])
+  const count = useRef(0)
+  const land = useCallback((drawing: Drawing, target: DrawingTarget, wrap?: boolean) => {
+    const around =
+      !!wrap &&
+      drawing.tool === 'frame' &&
+      shapesInside(currentPageCanvas()?.frames ?? [], drawing, target.pageId).shapes.length > 0
+    const id = ++count.current
+    setLandings((all) => [...all, { id, drawing: onPixelGrid(drawing), target, around }])
+    const lift = () => setLandings((all) => all.filter((landing) => landing.id !== id))
+    let placed = false
+    void saveDrawing(drawing, target, {
+      wrap,
+      onPlaced: (frameId) => {
+        placed = true
+        void drawingShown(frameId).then(lift)
+      },
+    }).then(() => {
+      if (!placed) lift()
+    })
+  }, [])
+  return { landings, land }
+}
+
 /** Stage owns the pointer capture, including presses over a frame's shield.
  *  The preview lives in world space, so pan/zoom use the same transform as frames. */
 export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
@@ -55,6 +97,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const draftRef = useRef<Draft | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
   const lastPathPress = useRef(0)
+  const { landings, land } = useLandings()
   /* the press a Text tool click's question to its frame belongs to */
   const textPress = useRef(0)
   const [hover, setHover] = useState<(Point & { unsnapped?: boolean }) | null>(null)
@@ -82,9 +125,9 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       cancel()
       useStore.getState().setTool('select')
       if (drawing.tool === 'text' && !drawing.text?.trim()) return
-      void saveDrawing(drawing, current.target, { wrap: current.wrap })
+      land(drawing, current.target, current.wrap)
     },
-    [cancel],
+    [cancel, land],
   )
 
   useEffect(() => {
@@ -333,14 +376,19 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
     }
     return shapesInside(currentPageCanvas()?.frames ?? [], d, draft.target.pageId, probe).shapes
   }, [draft])
-  const preview = draft && (
+  const preview = (
     <>
-      <DrawingPreview
-        draft={draft}
-        hover={hover}
-        onText={(text, height) => setDraft({ ...draft, drawing: { ...draft.drawing, text, height } })}
-        onFinish={() => finish()}
-      />
+      {landings.map((landing) => (
+        <LandingDrawing key={landing.id} landing={landing} />
+      ))}
+      {draft && (
+        <DrawingPreview
+          draft={draft}
+          hover={hover}
+          onText={(text, height) => setDraft({ ...draft, drawing: { ...draft.drawing, text, height } })}
+          onFinish={() => finish()}
+        />
+      )}
       {cues?.map((f) => (
         <div
           key={f.id}
@@ -496,6 +544,39 @@ function DrawingPreview({
   }
   return <DraftBox d={d} />
 }
+
+/* The drawing as its frame will show it, made by what makes the frame's own markup, in the ring the selection puts on
+   it there: the frame takes over without a change on screen. */
+const LandingDrawing = memo(function LandingDrawing({ landing }: { landing: Landing }) {
+  const { drawing: d, target, around } = landing
+  const here = useStore((s) => s.canvas?.id === target.canvasId && s.activePageId === target.pageId)
+  const ink = drawingInk(target, usePaper().tone)
+  const layer = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (d.tool !== 'frame') layer.current?.replaceChildren(drawingElement(document, d, true, ink))
+  }, [d, ink, here])
+  if (!here) return null
+  return (
+    <div
+      data-drawing-landing=""
+      className="pointer-events-none absolute z-20"
+      style={{ left: d.x, top: d.y, width: d.width, height: d.height }}
+    >
+      <div
+        ref={layer}
+        className={cn('absolute inset-0 [&_svg]:overflow-visible', d.tool === 'frame' && !around && 'bg-white')}
+      />
+      <div
+        className={cn(
+          'absolute inset-0',
+          target.frameId
+            ? '[box-shadow:0_0_0_calc(1px/var(--zoom,1))_var(--brand)]'
+            : 'outline-solid outline-brand [outline-width:calc(2px/var(--zoom,1))] [outline-offset:calc(-1px/var(--zoom,1))]',
+        )}
+      />
+    </div>
+  )
+})
 
 /* the draft's outline box: the ring and fill each tool previews with */
 function DraftBox({ d }: { d: Drawing }) {

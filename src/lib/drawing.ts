@@ -7,7 +7,7 @@ import { recordCreate, recordFrameAround, trackSave } from './history'
 import { framedShapesDocument, saveWrappedShells, shapesInside } from './canvasGroups'
 import { currentPageCanvas } from './pages'
 import { useStore } from './store'
-import { bodyPlacementOrigin } from './frameBridge'
+import { bodyPlacementOrigin, showFrameDocument } from './frameBridge'
 import { currentPaper } from './paper'
 import type { ResolvedTheme } from './theme'
 import type { DrawingTool } from './tools'
@@ -153,7 +153,7 @@ export function onPixelGrid(drawing: Drawing): Drawing {
 }
 
 /** DOM creation keeps typed text literal, including HTML-looking strings. */
-function drawingElement(doc: Document, drawing: Drawing, standalone: boolean, ink = DRAWING_INK): Element {
+export function drawingElement(doc: Document, drawing: Drawing, standalone: boolean, ink = DRAWING_INK): Element {
   const el =
     drawing.tool === 'path'
       ? doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
@@ -206,11 +206,13 @@ export function drawingDocument(drawing: Drawing, ink = DRAWING_INK): string {
 /** Read the current document when committing, so edits received during the
  *  gesture survive. Use the normal API for collaboration and tracked history.
  *  `wrap` (frames dragged out, not the click-placed one) takes in the
- *  standalone shapes the new frame encloses, where they showed. */
+ *  standalone shapes the new frame encloses, where they showed. `onPlaced`
+ *  is told the frame holding the drawing once the open canvas has it, and
+ *  nothing when it was not saved or the person has left. */
 export function saveDrawing(
   drawing: Drawing,
   target: DrawingTarget,
-  options?: { wrap?: boolean; name?: string },
+  options?: { wrap?: boolean; name?: string; onPlaced?: (frameId: string) => void },
 ): Promise<void> {
   // Read now, not when the queue reaches this save: the ink matches the paper the person drew on.
   const ink = drawingInk(target, currentPaper(target.pageId).tone)
@@ -251,6 +253,7 @@ export function saveDrawing(
          its broadcast reached us. Never replace that document with this one. */
       await commitVersionedFrame(frame, { html }, session)
       if (session.disposed || useStore.getState().canvas?.id !== target.canvasId) return
+      options?.onPlaced?.(frame.id)
       if (useStore.getState().activePageId === target.pageId) {
         useStore.getState().select(frame.id)
         useStore.getState().pickElement({ frameId: frame.id, selector: `#${el.id}` })
@@ -295,6 +298,7 @@ export function saveDrawing(
           const store = useStore.getState()
           store.upsertFrame(frame)
           for (const f of wrapped.shapes) store.removeFrame(f.id)
+          options?.onPlaced?.(frame.id)
           if (store.activePageId === target.pageId) store.select(frame.id)
           for (const skip of skipped) store.pushNotice(skip.reason)
         }
@@ -308,11 +312,34 @@ export function saveDrawing(
       const store = useStore.getState()
       recordCreate(frame)
       store.upsertFrame(frame)
+      options?.onPlaced?.(frame.id)
       for (const skip of skipped) store.pushNotice(skip.reason)
       if (store.activePageId === target.pageId) store.select(frame.id)
     }
   }
   return queueDrawingSave(target.canvasId, save, 'Couldn’t save the drawing. Please try again.')
+}
+
+/** Until the frame a drawing went into shows it, or is not where it was drawn any more: deleted (an undo), hidden,
+ *  moved, or left behind with its canvas. */
+export function drawingShown(frameId: string): Promise<void> {
+  const find = () => useStore.getState().canvas?.frames.find((f) => f.id === frameId)
+  const drawn = find()
+  if (!drawn) return Promise.resolve()
+  return new Promise((resolve) => {
+    const unsubscribe = useStore.subscribe(() => {
+      const now = find()
+      if (!now || now.hidden || now.x !== drawn.x || now.y !== drawn.y) done()
+    })
+    function done() {
+      unsubscribe()
+      resolve()
+    }
+    void showFrameDocument(frameId).then(() => {
+      /* the runtime answers as the document changes; its paint is up to two frames behind that */
+      requestAnimationFrame(() => requestAnimationFrame(done))
+    })
+  })
 }
 
 /* Only server ordering crosses visits. A fresh session waits on an old
