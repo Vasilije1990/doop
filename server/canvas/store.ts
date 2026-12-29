@@ -476,15 +476,21 @@ class Store {
       return this.lifecycle.readIn(canvasId).then((read) => (read ? this.loadContent(canvasId) : undefined))
     this.lifecycle.useCanvas(canvasId)
     const content = this.loadOwnContent(canvasId)
+    const reads = this.loadKept(canvasId)
+    if (content === DONE && !reads) return DONE
+    /* a canvas whose content is being read counts as loading, so the idle drop never takes it
+       from under the read (an actor's answer can take longer than the idle time) */
+    return this.lifecycle.loading(canvasId, reads ? Promise.all([content, ...reads]).then(() => undefined) : content)
+  }
+
+  /** The reads of what other modules keep for this canvas; undefined when it is all in memory. */
+  private loadKept(canvasId: string): Promise<void>[] | undefined {
     let reads: Promise<void>[] | undefined
     for (const kept of this.keptPerCanvas) {
       const read = kept.load(canvasId)
       if (read) (reads ??= []).push(read)
     }
-    if (content === DONE && !reads) return DONE
-    /* a canvas whose content is being read counts as loading, so the idle drop never takes it
-       from under the read (an actor's answer can take longer than the idle time) */
-    return this.lifecycle.loading(canvasId, reads ? Promise.all([content, ...reads]).then(() => undefined) : content)
+    return reads
   }
 
   /** What another module keeps in memory for each open canvas (its workspace:
@@ -525,7 +531,8 @@ class Store {
       while (next < asleep.length) {
         const id = asleep[next++]!
         try {
-          if (this.canvases.has(id) || (await this.lifecycle.readIn(id))) await this.readContent(id)
+          if (this.canvases.has(id) || (await this.lifecycle.readIn(id)))
+            await Promise.all([this.readContent(id), ...(this.loadKept(id) ?? [])])
         } catch (error) {
           if (!tolerant) throw error
           console.error('[store] a canvas another one reads from could not be read; left out', id, error)
