@@ -100,6 +100,20 @@ it('rejects an empty message and caps how often one account can report', async (
   expect(blocked.ok).toBe(false)
 })
 
+it('keeps a report made for an account that is gone', async () => {
+  /* the Doop Agent reports as a canvas's owner, and a shared canvas outlives its owner's account */
+  const saved = await recordAgentFeedback({
+    kind: 'issue',
+    source: 'resident',
+    category: 'bug',
+    message: 'nobody left',
+    userId: 'user-gone',
+  })
+  expect(saved.ok).toBe(true)
+  const { reports } = await listAgentFeedback({ q: 'nobody left' })
+  expect(reports).toMatchObject([{ message: 'nobody left', userId: null }])
+})
+
 it('pages through older reports and searches all of them, not just the first page', async () => {
   await addPeople('user-paging')
   for (let i = 0; i < 5; i++)
