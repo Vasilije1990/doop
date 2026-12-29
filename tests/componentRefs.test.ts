@@ -393,6 +393,27 @@ it('saves a frame whatever its text holds', async () => {
   expect(await refsOf(canvasId)).toEqual({ Escaped: { cbutton001: 1 } })
 })
 
+it('notes where an actor’s frame saved before the column was imported from when it is moved', async () => {
+  const { canvasId, ids } = await coldCanvas({
+    Ad: '<html><head><meta name="doop-meta-ad" content="42"></head><body><doop-use component="cbutton001"></doop-use></body></html>',
+  })
+  const id = ids['Ad' as Name]
+  await db.update(frames).set({ importedFrom: null }).where(eq(frames.id, id))
+  await restart(canvasId)
+  await loadImportedFrom(canvasId)
+  expect(loaded(canvasId)).toEqual(['Ad'])
+  setActorCanvas(canvasId, true)
+  try {
+    const frame = store.getFrame(id)!
+    Object.assign(frame, { x: 40, updatedAt: frame.updatedAt + 1 })
+    await persist.saveFrameNow(frame)
+    const [row] = await db.select().from(frames).where(eq(frames.id, id))
+    expect(row).toMatchObject({ x: 40, outlineAt: frame.updatedAt, importedFrom: 'meta:42' })
+  } finally {
+    setActorCanvas(canvasId, false)
+  }
+})
+
 it('keeps what an actor’s frame out of memory uses through a move, and not through a change of its HTML', async () => {
   const { canvasId, ids } = await coldCanvas()
   const frame = store.getFrame(ids.Buttons)!
