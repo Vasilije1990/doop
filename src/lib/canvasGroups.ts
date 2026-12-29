@@ -124,7 +124,7 @@ export function groupCanvasShapes(shapes: Frame[], name: string): boolean {
           if (shapes.every((shape) => current?.find((f) => f.id === shape.id) === shape))
             groupCanvasShapes(shapes, name)
         })
-        .catch(captureLoadFailed),
+        .catch((error: unknown) => captureLoadFailed(error, shapes[0]!.canvasId)),
     )
     return true
   }
@@ -231,7 +231,7 @@ async function saveGroup(
     if (remote?.id === host.id) s.upsertFrame(remote)
     else restore(host)
     for (const f of others) restore(f)
-    tellEditFailed('Couldn’t group the shapes', { error: err, frameId: host.id })
+    tellEditFailed('Couldn’t group the shapes', { error: err, frameId: host.id, canvasId: host.canvasId })
     return
   }
   let html = patch.html
@@ -247,11 +247,17 @@ async function saveGroup(
         noteSaved(entry, saved)
         useStore.getState().patchFrameLocal(host.id, { html })
         keepShell(entry, f.id, { html })
-        tellEditFailed(`“${f.name}” changed while grouping and stayed out of the group`)
+        tellEditFailed(`“${f.name}” changed while grouping and stayed out of the group`, {
+          frameId: f.id,
+          canvasId: f.canvasId,
+        })
       } catch {
         /* the group was saved again meanwhile: it may still hold the copy */
         keepShell(entry, f.id, {})
-        tellEditFailed(`“${f.name}” changed while grouping; check the group for a second copy`)
+        tellEditFailed(`“${f.name}” changed while grouping; check the group for a second copy`, {
+          frameId: f.id,
+          canvasId: f.canvasId,
+        })
       }
     }
   }
@@ -413,12 +419,18 @@ export async function saveWrappedShells(
           keepShell(entry, f.id, { html })
         }
         useStore.getState().patchFrameLocal(frame.id, { html })
-        tellEditFailed(`“${f.name}” changed while the frame drew around it, so it stayed on the canvas`)
+        tellEditFailed(`“${f.name}” changed while the frame drew around it, so it stayed on the canvas`, {
+          frameId: f.id,
+          canvasId: f.canvasId,
+        })
       } catch {
         /* the frame was saved again meanwhile: it may still hold the copy */
         if (session.disposed) continue
         if (entry) keepShell(entry, f.id, {})
-        tellEditFailed(`“${f.name}” changed while the frame drew; check the frame for a second copy`)
+        tellEditFailed(`“${f.name}” changed while the frame drew; check the frame for a second copy`, {
+          frameId: f.id,
+          canvasId: f.canvasId,
+        })
       }
     }
   }
@@ -452,7 +464,7 @@ export function ungroupCanvasGroup(host: Frame): Promise<boolean> {
   const { activePageId, selectedIds } = useStore.getState()
   const split = () => splitGroup(host, activePageId, selectedIds)
   const ready = prepareCaptureStyles(host.html)
-  const run = ready ? ready.then(split).catch(captureLoadFailed) : split()
+  const run = ready ? ready.then(split).catch((error: unknown) => captureLoadFailed(error, host.canvasId)) : split()
   trackSave(run)
   return run
 }
@@ -561,6 +573,7 @@ async function splitGroup(
   if (created.length !== rest.length || !html || live?.html !== started.html || live.updatedAt !== started.updatedAt) {
     tellEditFailed(
       created.length !== rest.length ? 'Couldn’t ungroup the shapes' : 'The group changed meanwhile; it stays as it is',
+      { frameId: host.id, canvasId: host.canvasId },
     )
     for (const f of created) trackSave(api.deleteFrame(f.id, f.updatedAt).catch(() => undefined))
     return false
@@ -598,7 +611,7 @@ async function splitGroup(
           s.removeFrame(f.id)
           trackSave(api.deleteFrame(f.id, f.updatedAt).catch(() => s.upsertFrame(f)))
         }
-        tellEditFailed('Couldn’t ungroup the shapes', { error: err, frameId: host.id })
+        tellEditFailed('Couldn’t ungroup the shapes', { error: err, frameId: host.id, canvasId: host.canvasId })
       },
     ),
   )

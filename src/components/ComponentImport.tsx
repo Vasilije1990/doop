@@ -61,7 +61,7 @@ export function ImportBrowser({
       .catch((error: unknown) => {
         if (closed) return
         setSources([])
-        tellEditFailed(t('components.importFailed'), { error })
+        tellEditFailed(t('components.importFailed'), { error, canvasId })
       })
     return () => {
       closed = true
@@ -75,7 +75,7 @@ export function ImportBrowser({
       const details = await api.communityComponents(canvasId, source.id)
       setPicking({ ...source, ...details })
     } catch (error) {
-      tellEditFailed(t('components.importFailed'), { error })
+      tellEditFailed(t('components.importFailed'), { error, canvasId })
     } finally {
       setLoading(false)
     }

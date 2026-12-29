@@ -35,8 +35,9 @@ export function onEditFailure(next: Sink | null): void {
 }
 
 const MAX_LENGTH = 200
-/* the names of frames, layers and components are quoted in what the app and the server say, each language its own way */
-const QUOTED = /“[^”]*”|«[^»]*»|"[^"]*"/g
+/* The names of frames, layers and components are quoted in what the app and the server say, each language its own way. A
+   name can hold a quote itself, so everything from the first one to the last goes. */
+const QUOTED = /[“«"].*[”»"]/s
 
 const withoutNames = (text: string) => text.replace(QUOTED, '“…”').slice(0, MAX_LENGTH)
 

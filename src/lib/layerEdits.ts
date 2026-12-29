@@ -108,12 +108,13 @@ export function renameFrame(frameId: string, value: string, { record = true }: {
     } catch (err) {
       if (entry) dropEntry(entry)
       const s = useStore.getState()
-      if (s.canvas?.id !== frame.canvasId || session.disposed) return
+      const { canvasId } = frame
+      const shown = s.canvas?.id === canvasId && !session.disposed
       // A failed save must not overwrite a newer name from another edit.
-      if (s.canvas.frames.find((f) => f.id === frame.id)?.name === name) {
+      if (shown && s.canvas?.frames.find((f) => f.id === frame.id)?.name === name) {
         s.patchFrameLocal(frame.id, { name: frame.name })
       }
-      tellEditFailed(t('panels.layersRenameFailed', { name: frame.name }), { error: err, frameId })
+      tellEditFailed(t('panels.layersRenameFailed', { name: frame.name }), { error: err, frameId, canvasId, shown })
     }
   })
 }
@@ -142,10 +143,9 @@ export function renameLayer(frameId: string, selector: string, value: string) {
       await saveLayerName(frame.id, selector, name, elementId)
     } catch (err) {
       dropEntry(entry)
-      const s = useStore.getState()
-      if (s.canvas?.id === frame.canvasId && !session.disposed) {
-        tellEditFailed(t('panels.layersRenameFailed', { name }), { error: err, frameId })
-      }
+      const { canvasId } = frame
+      const shown = useStore.getState().canvas?.id === canvasId && !session.disposed
+      tellEditFailed(t('panels.layersRenameFailed', { name }), { error: err, frameId, canvasId, shown })
     }
   })
 }
@@ -357,7 +357,7 @@ export function restackFrames(frames: Frame[], ids: readonly string[], index: nu
   recordStack(canvasId, before, after)
   trackSave(
     saveStack(canvasId, before, after).catch((err: unknown) => {
-      tellEditFailed('Couldn’t change the layer order', { error: err })
+      tellEditFailed('Couldn’t change the layer order', { error: err, canvasId })
     }),
   )
 }
@@ -374,7 +374,7 @@ export async function stackRoom(frames: Frame[], index: number): Promise<StackRo
     await saveStack(frames[0]!.canvasId, before, renumber)
     return { z, stack: { before, after: renumber } }
   } catch (err) {
-    tellEditFailed('Couldn’t change the layer order', { error: err })
+    tellEditFailed('Couldn’t change the layer order', { error: err, canvasId: frames[0]!.canvasId })
     return null
   }
 }
@@ -636,7 +636,7 @@ export function copyLayerOut(pressed: Frame, selector: string, rect: WorldRect, 
     return mutation.track(
       ready.then(
         () => mutation.current() && copyLayerOut(pressed, selector, rect, into),
-        (error: unknown) => mutation.current() && captureLoadFailed(error),
+        (error: unknown) => captureLoadFailed(error, pressed.canvasId, mutation.current()),
       ),
     )
   const frames = useStore.getState().canvas?.frames ?? []
@@ -674,8 +674,12 @@ export function copyLayerOut(pressed: Frame, selector: string, rect: WorldRect, 
         html,
       })
     } catch (err) {
-      if (mutation.current())
-        tellEditFailed('Couldn’t copy the layer onto the canvas', { error: err, frameId: source.id })
+      tellEditFailed('Couldn’t copy the layer onto the canvas', {
+        error: err,
+        frameId: source.id,
+        canvasId: source.canvasId,
+        shown: mutation.current(),
+      })
       return false
     }
     const store = useStore.getState()

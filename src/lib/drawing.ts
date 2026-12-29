@@ -7,7 +7,7 @@ import { recordCreate, recordFrameAround, trackSave } from './history'
 import { framedShapesDocument, saveWrappedShells, shapesInside } from './canvasGroups'
 import { currentPageCanvas } from './pages'
 import { useStore } from './store'
-import { noteEditFailed, tellEditFailed } from './tellEditFailed'
+import { tellEditFailed } from './tellEditFailed'
 import { bodyPlacementOrigin } from './frameBridge'
 import { currentPaper } from './paper'
 import type { ResolvedTheme } from './theme'
@@ -230,10 +230,11 @@ export function saveDrawing(
       const canvas = !session.disposed && live?.id === target.canvasId ? live : await api.getCanvas(target.canvasId)
       const frame = canvas.frames.find((f) => f.id === target.frameId)
       if (!frame || frame.locked || frame.hidden) {
-        if (!session.disposed)
-          tellEditFailed('Couldn’t add the drawing: its frame was deleted, locked, or hidden.', {
-            frameId: target.frameId,
-          })
+        tellEditFailed('Couldn’t add the drawing: its frame was deleted, locked, or hidden.', {
+          frameId: target.frameId,
+          canvasId: target.canvasId,
+          shown: !session.disposed,
+        })
         return
       }
       const doc = new DOMParser().parseFromString(frame.html, 'text/html')
@@ -334,9 +335,8 @@ export function queueDrawingSave(
   const pending = prior
     .then(() => save(session))
     .catch((err: unknown) => {
-      const failed = { error: err, canvasId }
-      if (session.disposed || useStore.getState().canvas?.id !== canvasId) noteEditFailed(fallback, failed)
-      else tellEditFailed(fallback, failed)
+      const shown = !session.disposed && useStore.getState().canvas?.id === canvasId
+      tellEditFailed(fallback, { error: err, canvasId, shown })
     })
     .finally(() => {
       if (drawingTails.get(canvasId) === pending) drawingTails.delete(canvasId)

@@ -57,7 +57,7 @@ async function setThumbnail(frame: Frame, picked: boolean) {
     const current = useStore.getState()
     if (current.canvas?.id === frame.canvasId && (current.canvas.thumbnailFrameId ?? null) === next)
       current.setThumbnailLocal(before)
-    tellEditFailed(translate('stage.thumbnailFailed'), { error: err, frameId: frame.id })
+    tellEditFailed(translate('stage.thumbnailFailed'), { error: err, frameId: frame.id, canvasId: frame.canvasId })
   }
 }
 

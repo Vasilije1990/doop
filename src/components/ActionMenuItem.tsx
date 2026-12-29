@@ -62,7 +62,8 @@ export function MoveToPageMenu({ frames }: { frames: readonly Frame[] }) {
       movable.map((f) => f.id),
       pageId,
     ).catch((error: unknown) => {
-      if (isCurrent()) tellEditFailed(t('panels.pagesMoveFailed'), { error, says: t('panels.pagesMoveFailed') })
+      const says = t('panels.pagesMoveFailed')
+      tellEditFailed(says, { error, canvasId: canvas.id, says, shown: isCurrent() })
     })
   }
   return (

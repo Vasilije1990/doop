@@ -158,7 +158,7 @@ export function ComponentsPanel({ shared }: { shared: ReturnType<typeof useCanva
               .getState()
               .pushNotice(updated ? t('components.pulled', { name: def.name }) : t('components.upToDate')),
           )
-          .catch((error: unknown) => tellEditFailed(t('components.pullFailed'), { error }))
+          .catch((error: unknown) => tellEditFailed(t('components.pullFailed'), { error, canvasId }))
         return
       case 'delete':
         return setConfirmDelete(def)

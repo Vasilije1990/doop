@@ -178,5 +178,10 @@ function lose(text: OpenText) {
 }
 
 const tellUnsaved = (frameId: string, error?: unknown) =>
-  tellEditFailed(t('stage.editNotSaved'), { error, frameId, says: t('stage.editNotSaved') })
+  tellEditFailed(t('stage.editNotSaved'), {
+    error,
+    frameId,
+    canvasId: useStore.getState().canvas?.id,
+    says: t('stage.editNotSaved'),
+  })
 const tellReplaced = () => useStore.getState().pushNotice(t('stage.textReplaced'))

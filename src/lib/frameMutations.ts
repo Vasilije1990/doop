@@ -110,6 +110,8 @@ export function commitFrameFlag(
       const active = !session.disposed && state.canvas?.id === frame.canvasId
       const current = state.canvas?.frames.find((f) => f.id === frame.id)
       const newer = current && current.updatedAt > queue.version
+      const isOurs = pendingFlags.get(id) === queue
+      const stands = active && isOurs && !!current && !newer && current[key] === latest.value
       while (queue.writes.length && queue.writes[0]!.result !== 'pending') {
         const next = queue.writes.shift()!
         if (next.result === 'failed') {
@@ -125,11 +127,12 @@ export function commitFrameFlag(
         queue.confirmedAt = next.savedAt ?? queue.confirmedAt
       }
       if (!queue.writes.length) queue.room.stop()
-      if (pendingFlags.get(id) !== queue) return
-      if (!queue.writes.length) pendingFlags.delete(id)
-      if (!active || !current || newer || current[key] !== latest.value) return
-      if (write === latest && result === 'failed') tellEditFailed(failure(frame), { error, frameId: frame.id })
-      if (!queue.writes.length && latest.value !== queue.confirmed) {
+      if (isOurs && !queue.writes.length) pendingFlags.delete(id)
+      if (result === 'failed') {
+        const { id: frameId, canvasId } = frame
+        tellEditFailed(failure(frame), { error, frameId, canvasId, shown: stands && write === latest })
+      }
+      if (stands && !queue.writes.length && latest.value !== queue.confirmed) {
         state.patchFrameLocal(frame.id, { [key]: queue.confirmed })
       }
     }

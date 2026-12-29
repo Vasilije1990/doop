@@ -316,7 +316,7 @@ export function ImageSettings({ canvasId, src, disabled, onPick, onClear, childr
     } catch (err) {
       const message = errorMessage(err, err instanceof Error ? err.message : t('inspector.imageReplaceFailed'))
       setError(message)
-      tellEditFailed(t('inspector.imageReplaceFailed'), { error: err, says: message })
+      tellEditFailed(t('inspector.imageReplaceFailed'), { error: err, canvasId, says: message })
     } finally {
       setBusy(null)
     }

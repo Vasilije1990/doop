@@ -59,7 +59,7 @@ function LibraryCard({
       useStore.getState().setComponentLocal(def.id, def)
       await placeComponent(def)
     } catch (error) {
-      tellEditFailed(t('components.importFailed'), { error })
+      tellEditFailed(t('components.importFailed'), { error, canvasId })
     } finally {
       setBusy(false)
     }
@@ -136,7 +136,7 @@ export function LibraryNotices({
       for (const update of updates) await api.syncComponent(canvasId, update.id)
       notice(t('components.libraryUpdated', { count: updates.length }))
     } catch (error) {
-      tellEditFailed(t('components.libraryUpdateFailed'), { error })
+      tellEditFailed(t('components.libraryUpdateFailed'), { error, canvasId })
     } finally {
       setBusy(false)
     }

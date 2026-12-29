@@ -37,9 +37,10 @@ function submit(session: EditorSession, id: string, change: { html: string; stat
         htmlDrafts.setState(rest, true)
       }, 1500)
     } catch (err) {
-      if (htmlDrafts.getState()[id] === change) {
-        tellEditFailed(t('inspector.saveFailed'), { error: err, frameId: id })
-      }
+      /* a newer draft is saved in its place, unless the person has left and there are no drafts any more */
+      if (htmlDrafts.getState()[id] !== change && !session.disposed) return
+      const { canvasId } = session
+      tellEditFailed(t('inspector.saveFailed'), { error: err, frameId: id, canvasId, shown: !session.disposed })
     } finally {
       finish()
     }

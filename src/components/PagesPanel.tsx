@@ -77,7 +77,8 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
     try {
       await moveFramesToPage(canvas, movableIds, pageId)
     } catch (error) {
-      if (isCurrent()) tellEditFailed(t('panels.pagesMoveFailed'), { error, says: t('panels.pagesMoveFailed') })
+      const says = t('panels.pagesMoveFailed')
+      tellEditFailed(says, { error, canvasId, says, shown: isCurrent() })
     } finally {
       setBusy(false)
     }
@@ -99,7 +100,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
         await savePages(current, next, selectId)
         return isCurrent()
       } catch (error) {
-        if (isCurrent()) tellEditFailed(t('panels.pagesSaveFailed'), { error })
+        tellEditFailed(t('panels.pagesSaveFailed'), { error, canvasId, shown: isCurrent() })
         return false
       } finally {
         setBusy(false)
@@ -187,7 +188,7 @@ export function PagesPanel({ canvasId, onFind }: { canvasId: string; onFind: () 
       try {
         await duplicatePage(current, pageId)
       } catch (error) {
-        if (isCurrent()) tellEditFailed(t('panels.pagesDuplicateFailed'), { error })
+        tellEditFailed(t('panels.pagesDuplicateFailed'), { error, canvasId, shown: isCurrent() })
       } finally {
         setBusy(false)
       }

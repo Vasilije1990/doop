@@ -22,7 +22,7 @@ export function setFramesStatus(frames: Frame[], status: FrameStatus): Promise<v
     let saved = 0
     let failed: { what: string; error?: unknown; frameId: string } | undefined
     for (const frame of frames) {
-      if (!mutation.current()) return
+      if (!mutation.current()) break
       if (
         isSignOff(status.category) &&
         (useFrameSaves.getState().pending[frame.id] || useStore.getState().streams[frame.id])
@@ -32,7 +32,7 @@ export function setFramesStatus(frames: Frame[], status: FrameStatus): Promise<v
       }
       try {
         const updated = await api.setFrameStatus(frame.id, status.id, frame.updatedAt)
-        if (!mutation.current()) return
+        if (!mutation.current()) break
         const current = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
         // A newer websocket update may arrive before this response. Keep it.
         if (current && current.updatedAt <= updated.updatedAt) {
@@ -47,9 +47,15 @@ export function setFramesStatus(frames: Frame[], status: FrameStatus): Promise<v
         failed = { what: 'Couldn’t update the status. Please try again.', error: err, frameId: frame.id }
       }
     }
-    if (failed && mutation.current()) {
+    if (failed) {
       const prefix = saved ? `${saved} of ${frames.length} screens updated. ` : ''
-      tellEditFailed(failed.what, { ...failed, says: prefix + errorMessage(failed.error, failed.what) })
+      tellEditFailed(failed.what, {
+        error: failed.error,
+        frameId: failed.frameId,
+        canvasId: frames[0]?.canvasId,
+        says: prefix + errorMessage(failed.error, failed.what),
+        shown: mutation.current(),
+      })
     }
   }
 }

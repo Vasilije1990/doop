@@ -1,6 +1,6 @@
 import { editorSession, type EditorSession } from './editorSession'
 import { useStore } from './store'
-import { noteEditFailed, tellEditFailed, type EditFailed } from './tellEditFailed'
+import { tellEditFailed, type EditFailed } from './tellEditFailed'
 
 /** Keep ownership of a write with the visit that submitted it. Its caller
  * still gets the original result, including a rejection. */
@@ -32,7 +32,7 @@ export function beginMutation(canvasId = useStore.getState().canvas?.id) {
       saved?: (value: T) => void
       rollback?: () => void
       /** `what` could not be done, for the notice and the report */
-      failure: { what: string } & Omit<EditFailed, 'error' | 'canvasId'>
+      failure: { what: string } & Pick<EditFailed, 'frameId' | 'says'>
     },
   ) {
     void track(
@@ -41,14 +41,12 @@ export function beginMutation(canvasId = useStore.getState().canvas?.id) {
           if (current()) handlers.saved?.(value)
         },
         (error: unknown) => {
-          const isCurrent = current()
-          if (isCurrent) handlers.rollback?.()
+          const shown = current()
+          if (shown) handlers.rollback?.()
           if (notified) return
           notified = true
-          const { what, ...where } = handlers.failure
-          const failed = { ...where, error, canvasId }
-          if (isCurrent) tellEditFailed(what, failed)
-          else noteEditFailed(what, failed)
+          const { what, ...failed } = handlers.failure
+          tellEditFailed(what, { ...failed, error, canvasId, shown })
         },
       ),
     )

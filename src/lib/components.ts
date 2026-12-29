@@ -275,8 +275,12 @@ export function templateValue(def: WireComponentDef, prop: string): string {
   return ''
 }
 
-function notifyFailure(error: unknown, what: string, frameId?: string) {
-  tellEditFailed(what, { error, frameId, says: error instanceof Error && error.message ? error.message : what })
+function notifyFailure(
+  error: unknown,
+  what: string,
+  where: { canvasId: string | undefined; frameId?: string; shown?: boolean },
+) {
+  tellEditFailed(what, { ...where, error, says: error instanceof Error && error.message ? error.message : what })
 }
 
 /** A server-side change to one frame, adopted locally as one undo step. */
@@ -327,7 +331,7 @@ async function makeComponent(frame: Frame, selector: string, name: string) {
     useStore.getState().pushNotice(t('components.created', { name: component.name }))
     return component
   } catch (error) {
-    notifyFailure(error, t('components.createFailed'))
+    notifyFailure(error, t('components.createFailed'), { canvasId: frame.canvasId, frameId: frame.id })
     return null
   }
 }
@@ -399,7 +403,8 @@ export function changeInstance(frame: Frame, change: InstanceChange) {
       }
       adopt(before, next)
     } catch (error) {
-      if (current()) notifyFailure(error, t('components.changeFailed'), frame.id)
+      const { canvasId, id: frameId } = frame
+      notifyFailure(error, t('components.changeFailed'), { canvasId, frameId, shown: !!current() })
     }
   })
 }
@@ -440,7 +445,7 @@ export async function placeComponent(def: WireComponentDef) {
     recordCreate(created)
     useStore.getState().select(created.id)
   } catch (error) {
-    notifyFailure(error, t('components.placeFailed'), frame?.id)
+    notifyFailure(error, t('components.placeFailed'), { canvasId: s.canvas?.id, frameId: frame?.id })
   }
 }
 
@@ -491,7 +496,7 @@ export async function dropLibraryComponent(drag: LibraryComponentDrag, client: C
   try {
     def = await api.importComponent(canvasId, drag.libraryCanvasId, drag.componentId)
   } catch (error) {
-    tellEditFailed(t('components.importFailed'), { error })
+    tellEditFailed(t('components.importFailed'), { error, canvasId })
     return
   }
   /* the person may have left for another canvas while the library answered */
@@ -533,7 +538,7 @@ export async function dropComponent(componentId: string, client: ClientPoint) {
     recordCreate(created)
     useStore.getState().select(created.id)
   } catch (error) {
-    notifyFailure(error, t('components.placeFailed'), frame?.id)
+    notifyFailure(error, t('components.placeFailed'), { canvasId: s.canvas?.id, frameId: frame?.id })
   }
 }
 
@@ -553,7 +558,7 @@ export async function removeComponent(def: WireComponentDef) {
           : t('components.deletedUnused', { name: def.name }),
       )
   } catch (error) {
-    notifyFailure(error, t('components.deleteFailed'))
+    notifyFailure(error, t('components.deleteFailed'), { canvasId: s.canvas.id })
   }
 }
 
@@ -567,7 +572,7 @@ export async function restoreDeletedComponent(def: WireComponentDef) {
     if (useStore.getState().canvas?.id === s.canvas.id) useStore.getState().setComponentLocal(component.id, component)
     useStore.getState().pushNotice(t('components.restored', { name: component.name }))
   } catch (error) {
-    notifyFailure(error, t('components.restoreFailed'))
+    notifyFailure(error, t('components.restoreFailed'), { canvasId: s.canvas.id })
   }
 }
 
@@ -586,7 +591,7 @@ export async function renameComponent(def: WireComponentDef, value: string): Pro
     if (useStore.getState().canvas?.id === s.canvas.id) useStore.getState().setComponentLocal(component.id, component)
     return component.name
   } catch (error) {
-    notifyFailure(error, t('components.renameFailed'))
+    notifyFailure(error, t('components.renameFailed'), { canvasId: s.canvas.id })
     return null
   }
 }

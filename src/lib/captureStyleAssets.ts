@@ -77,8 +77,9 @@ export function prepareCaptureStyles(...sources: string[]): Promise<void> | unde
   if (requests.size) return Promise.all(requests).then(() => {})
 }
 
-export function captureLoadFailed(error?: unknown): false {
-  tellEditFailed('Could not load the captured layer styles. Please try again.', { error })
+/** The edit of a frame waited for its styles, and they did not come. */
+export function captureLoadFailed(error: unknown, canvasId: string, shown = true): false {
+  tellEditFailed('Could not load the captured layer styles. Please try again.', { error, canvasId, shown })
   return false
 }
 

@@ -41,7 +41,7 @@ export function PagePanel({
       await setPageBackground(canvas, page.id, color)
     } catch (error) {
       const what = t('inspector.pageBackgroundFailed')
-      if (isCurrent()) tellEditFailed(what, { error, says: what })
+      tellEditFailed(what, { error, canvasId: canvas.id, says: what, shown: isCurrent() })
     }
   }
 

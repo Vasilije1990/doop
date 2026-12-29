@@ -31,7 +31,7 @@ import {
   type DropTarget,
 } from './layers'
 import { useStore } from './store'
-import { tellEditFailed } from './tellEditFailed'
+import { noteEditFailed, tellEditFailed } from './tellEditFailed'
 import { carriedCss, newScope, renameInCss, scopeMarkup, withCarriedCss } from './styleCarry'
 
 /** Room for a new frame at `index` of a page's back-to-front order: the
@@ -79,7 +79,7 @@ function move(sources: Source[], over: Frame, target: DropTarget, mode: 'single'
     void mutation.track(
       ready.then(
         () => mutation.current() && move(sources, over, target, mode),
-        (error: unknown) => mutation.current() && captureLoadFailed(error),
+        (error: unknown) => captureLoadFailed(error, over.canvasId, mutation.current()),
       ),
     )
     return true
@@ -146,13 +146,19 @@ function move(sources: Source[], over: Frame, target: DropTarget, mode: 'single'
     try {
       saved = await api.updateFrame(destAfter.id, { html }, destAfter.updatedAt)
     } catch (error) {
-      if (!mutation.current()) return
-      dropEntry(entry)
-      const remote = frameConflict(error)
-      restore(over, html, remote)
-      for (const src of srcs) restore(src.before, src.emptied)
+      const shown = mutation.current()
+      if (shown) {
+        dropEntry(entry)
+        restore(over, html, frameConflict(error))
+        for (const src of srcs) restore(src.before, src.emptied)
+      }
       const what = mode === 'single' ? 'the layer' : 'the layers'
-      tellEditFailed(`Couldn’t move ${what} to “${over.name}”`, { error, frameId: over.id })
+      tellEditFailed(`Couldn’t move ${what} to “${over.name}”`, {
+        error,
+        frameId: over.id,
+        canvasId: over.canvasId,
+        shown,
+      })
       return
     }
     await Promise.allSettled(srcs.map((src) => removeSource(src, saved)))
@@ -164,6 +170,8 @@ function move(sources: Source[], over: Frame, target: DropTarget, mode: 'single'
       if (src.shell) await api.deleteFrame(source.id, source.updatedAt)
       else await api.updateFrame(source.id, { html: src.emptied! }, source.updatedAt)
     } catch (error) {
+      const shown = mutation.current()
+      const failed = { error, frameId: source.id, canvasId: source.canvasId, shown }
       const remote = frameConflict(error)
       // Another save may already include the removal. Keep the only copy,
       // and never undo the other editor's version of the source.
@@ -173,27 +181,26 @@ function move(sources: Source[], over: Frame, target: DropTarget, mode: 'single'
           : []
       const moved = fates.length > 0 && !fates.includes('kept')
       if (mode === 'group' || moved) {
-        if (!mutation.current()) return
-        dropTransferSource(entry, source.id)
-        restore(source, src.emptied, remote)
-        if (!moved || fates.includes('unsure'))
-          tellEditFailed(
-            mode === 'single'
-              ? changedDuringMove(source)
-              : `“${source.name}” changed while the layers moved; check it for a second copy`,
-            { frameId: source.id },
-          )
-        return
+        if (shown) {
+          dropTransferSource(entry, source.id)
+          restore(source, src.emptied, remote)
+        }
+        if (moved && !fates.includes('unsure')) return
+        const says =
+          mode === 'single'
+            ? changedDuringMove(source)
+            : `“${source.name}” changed while the layers moved; check it for a second copy`
+        return tellEditFailed(says, { ...failed, says })
       }
 
       // For one layer the destination can be rolled back whole. Guard the
       // compensating write so a later edit to the destination wins.
-      if (mutation.current()) {
+      if (shown) {
         dropEntry(entry)
         restore(source, src.emptied, remote)
         restore(over, html)
-        tellEditFailed(`Couldn’t move the layer to “${over.name}”`, { error, frameId: source.id })
       }
+      tellEditFailed(`Couldn’t move the layer to “${over.name}”`, failed)
       try {
         await api.updateFrame(over.id, { html: over.html }, saved.updatedAt)
       } catch (restoreError) {
@@ -252,7 +259,7 @@ export async function detachLayer(pressed: Frame, selector: string, room?: Stack
     try {
       await prepareCaptureStyles(pressed.html)
     } catch (error) {
-      return mutation.current() && captureLoadFailed(error)
+      return captureLoadFailed(error, pressed.canvasId, mutation.current())
     }
     return mutation.current() && lift(pressed, selector, mutation, room)
   }
@@ -302,8 +309,12 @@ async function lift(
       z: room?.z,
     })
   } catch (err) {
-    if (mutation.current())
-      tellEditFailed('Couldn’t move the layer onto the canvas', { error: err, frameId: source.id })
+    tellEditFailed('Couldn’t move the layer onto the canvas', {
+      error: err,
+      frameId: source.id,
+      canvasId: source.canvasId,
+      shown: mutation.current(),
+    })
     return false
   }
   const store = useStore.getState()
@@ -340,9 +351,12 @@ async function lift(
       const s = useStore.getState()
       const remote = frameConflict(err)
       const fate = remote?.id === source.id ? elementFate(source.html, remote.html, selector) : null
+      const what = `Couldn’t take the layer out of “${source.name}”`
+      const failed = { error: err, frameId: source.id, canvasId: source.canvasId }
       if (!mutation.current()) {
-        if (!fate || fate === 'kept') await dropCreated(created, mutation.current)
-        return
+        if (fate && fate !== 'kept') return
+        noteEditFailed(what, failed)
+        return dropCreated(created, mutation.current)
       }
       if (remote && fate && fate !== 'kept') {
         keepTransferDestination(entry)
@@ -354,7 +368,7 @@ async function lift(
       /* the lift is off, but the room made for it was saved: undoable alone */
       if (room?.stack) recordStack(source.canvasId, room.stack.before, room.stack.after)
       restore(source, emptied, remote)
-      tellEditFailed(`Couldn’t take the layer out of “${source.name}”`, { error: err, frameId: source.id })
+      tellEditFailed(what, failed)
       s.removeFrame(created.id)
       await dropCreated(created, mutation.current)
     }),

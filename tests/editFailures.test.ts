@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
 import type { EditFailure } from '../src/lib/editFailures'
@@ -10,9 +12,14 @@ vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 const { ApiError } = await import('../src/lib/api')
 const { onEditFailure } = await import('../src/lib/editFailures')
 const { beginMutation } = await import('../src/lib/editorMutation')
-const { commitFrameEdit } = await import('../src/lib/frameMutations')
+const { openEditorSession } = await import('../src/lib/editorSession')
+const { useFrameHtmlEditor } = await import('../src/hooks/use-frame-html-editor')
+const { commitFrameEdit, commitFrameFlag } = await import('../src/lib/frameMutations')
+const { renameFrame } = await import('../src/lib/layerEdits')
 const { useStore } = await import('../src/lib/store')
 const { noteEditFailed, tellEditFailed } = await import('../src/lib/tellEditFailed')
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 /* src/lib/editFailures.ts and tellEditFailed.ts: an edit that does not go through is reported with what the person was
    told and why. The sink here stands in for PostHog's. */
@@ -31,8 +38,15 @@ function answer(status: number, error: string) {
   )
 }
 
+/** The person opens another canvas, as CanvasPage does it. */
+function leave() {
+  openEditorSession('canvas2')
+  open('canvas2', [])
+}
+
 beforeEach(() => {
   reported = []
+  openEditorSession('canvas1')
   onEditFailure((failure) => reported.push(failure))
   open('canvas1', [frame])
 })
@@ -86,7 +100,7 @@ describe('an edit that did not go through', () => {
 
   it('reports one that failed after the person left, on the canvas it was made on, and shows nothing', async () => {
     const mutation = beginMutation()
-    open('canvas2', [])
+    leave()
     mutation.submit(Promise.reject(new ApiError(403, '{"error":"no access"}')), {
       failure: { what: 'Couldn’t save', frameId: 'frame1' },
     })
@@ -97,6 +111,44 @@ describe('an edit that did not go through', () => {
     expect(reported[0]).not.toHaveProperty('frame_here')
   })
 
+  it('reports a rename that failed after the person left, on the canvas it was made on', async () => {
+    answer(403, 'no access')
+    renameFrame('frame1', 'Plans')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
+    leave()
+
+    await vi.waitFor(() => expect(reported).toHaveLength(1))
+    expect(said()).toBeUndefined()
+    expect(reported[0]).toMatchObject({ canvas_id: 'canvas1', frame_id: 'frame1', status: 403, shown: false })
+  })
+
+  it('reports typed HTML that did not save after the person left', async () => {
+    answer(404, 'frame not found')
+    let type = (_html: string) => {}
+    function Editor() {
+      type = useFrameHtmlEditor(frame as Frame).onHtmlChange
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    act(() => root.render(createElement(Editor)))
+    act(() => type('<h1>Typed</h1>'))
+    act(() => root.unmount())
+    leave()
+
+    await vi.waitFor(() => expect(reported).toHaveLength(1))
+    expect(said()).toBeUndefined()
+    expect(reported[0]).toMatchObject({ canvas_id: 'canvas1', frame_id: 'frame1', status: 404, shown: false })
+  })
+
+  it('reports hiding a frame that was deleted meanwhile', async () => {
+    answer(404, 'frame not found')
+    commitFrameFlag([frame as Frame], 'hidden', true, () => 'Couldn’t hide the frame')
+    useStore.getState().removeFrame('frame1')
+
+    await vi.waitFor(() => expect(reported).toHaveLength(1))
+    expect(reported[0]).toMatchObject({ status: 404, frame_id: 'frame1', frame_here: false, shown: false })
+  })
+
   it('is reported every time', () => {
     tellEditFailed('That layer is locked.')
     tellEditFailed('That layer is locked.')
@@ -104,9 +156,21 @@ describe('an edit that did not go through', () => {
   })
 
   it('leaves the names of frames and layers out of the report, not out of the notice', () => {
-    tellEditFailed('Couldn’t rename “Q3 layoffs”', { error: new Error('no component "Secret" here, nor «План»') })
+    const error = new ApiError(409, JSON.stringify({ error: 'no component "Secret" here' }))
+    tellEditFailed('Couldn’t rename “Q3 layoffs”', { error, canvasId: 'canvas1', says: 'Couldn’t rename “Q3 layoffs”' })
     expect(said()).toBe('Couldn’t rename “Q3 layoffs”')
-    expect(reported[0]).toMatchObject({ what: 'Couldn’t rename “…”', reason: 'no component “…” here, nor “…”' })
+    expect(reported[0]).toMatchObject({ what: 'Couldn’t rename “…”', reason: 'no component “…” here' })
+  })
+
+  it.each([
+    ['Couldn’t rename “Draft” Q3 layoffs”', 'Couldn’t rename “…”'],
+    ['Couldn’t move “Q3” layoffs” to “Board «secret»”', 'Couldn’t move “…”'],
+    ['Не удалось переименовать «План» увольнений»', 'Не удалось переименовать “…”'],
+    ['no component "24" screen" here', 'no component “…” here'],
+    ['“Two\nlines” changed', '“…” changed'],
+  ])('leaves out a name that has a quote in it: %s', (said, sent) => {
+    tellEditFailed(said)
+    expect(reported[0]).toMatchObject({ what: sent })
   })
 
   it('still tells the person when reporting breaks', () => {

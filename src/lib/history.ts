@@ -502,7 +502,8 @@ async function cameBackEarlier(earlier: Recreation[]) {
     await loadFramePages(live().map(({ frame }) => frame.id))
   } catch (error) {
     console.error('Reading the frames to link failed', error)
-    if (!session.disposed) tellEditFailed(t('inspector.saveFailed'), { error, says: t('inspector.saveFailed') })
+    const what = t('inspector.saveFailed')
+    tellEditFailed(what, { error, canvasId: session.canvasId, says: what, shown: !session.disposed })
   }
   return live()
 }
@@ -560,8 +561,9 @@ async function step(direction: Direction) {
       posthog.capture(direction === 'undo' ? 'canvas_undo' : 'canvas_redo')
     }
   } catch (err) {
-    if (session.disposed) return
     const what = direction === 'undo' ? 'Couldn’t undo' : 'Couldn’t redo'
+    const failed = { error: err, canvasId: session.canvasId }
+    if (session.disposed) return noteEditFailed(what, failed)
     /* a page change that did not land, or a frame that was not made again, stays on its stack for another try */
     const retry =
       err instanceof PrerequisiteFailed
@@ -573,12 +575,12 @@ async function step(direction: Direction) {
             : null
     if (retry && (retry.canvasId ?? pagesCanvasId(retry.remaining)) === useStore.getState().canvas?.id) {
       if (retry.applied && entry?.type === 'group') await relinkRecreations(pending)
-      if (session.disposed) return
+      if (session.disposed) return noteEditFailed(what, failed)
       const from = direction === 'undo' ? history.undo : history.redo
       from.push(retry.remaining)
       if (retry.applied) (direction === 'undo' ? history.redo : history.undo).push(retry.applied)
-      tellEditFailed(what, { error: err, says: retry.message })
-    } else noteEditFailed(what, { error: err })
+      tellEditFailed(what, { ...failed, says: retry.message })
+    } else noteEditFailed(what, failed)
     /* the frame is gone or the canvas moved on — drop the entry */
     console.error(`${direction} failed`, err)
   } finally {

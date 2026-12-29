@@ -62,11 +62,10 @@ export function commitGuide(canvasId: string, before: CanvasGuide | null, after:
         if (current()) recordGuide(canvasId, from, after)
       },
       (err: unknown) => {
-        if (!current()) return
-        const s = useStore.getState()
-        if (queue.latest === seq) s.setGuideLocal(id, queue.saved)
+        const shown = current()
+        if (shown && queue.latest === seq) useStore.getState().setGuideLocal(id, queue.saved)
         const what = 'Could not save the guide.'
-        tellEditFailed(what, { error: err, says: err instanceof Error ? err.message : what })
+        tellEditFailed(what, { error: err, canvasId, says: err instanceof Error ? err.message : what, shown })
       },
     )
     .finally(() => {

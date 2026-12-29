@@ -237,7 +237,7 @@ export function ImageCropEditor({
     try {
       const latest = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
       if (!latest || latest.locked || latest.hidden || latest.html !== initial.initialHtml) {
-        tellEditFailed(t('inspector.imageDesignChanged'), { frameId: frame.id })
+        tellEditFailed(t('inspector.imageDesignChanged'), { frameId: frame.id, canvasId: frame.canvasId })
         return
       }
       if (initial.kind === 'shell') {
@@ -256,7 +256,7 @@ export function ImageCropEditor({
         const live = await requestFrame(frame.id, 'doop:image-crop-target', { selector: initial.selector })
         const hit = live?.hit
         if (!hit || hit.kind !== initial.runtimeKind || hit.src !== initial.src) {
-          tellEditFailed(t('inspector.imageDesignChanged'), { frameId: frame.id })
+          tellEditFailed(t('inspector.imageDesignChanged'), { frameId: frame.id, canvasId: frame.canvasId })
           return
         }
         const patch = cropToStylePatch(
@@ -271,7 +271,12 @@ export function ImageCropEditor({
       }
     } catch (err) {
       console.error(err)
-      tellEditFailed(t('stage.cropSaveFailed'), { error: err, frameId: frame.id, says: t('stage.cropSaveFailed') })
+      tellEditFailed(t('stage.cropSaveFailed'), {
+        error: err,
+        frameId: frame.id,
+        canvasId: frame.canvasId,
+        says: t('stage.cropSaveFailed'),
+      })
     } finally {
       await requestFrame(frame.id, 'doop:crop-editing', { selector: null })
       onClose()

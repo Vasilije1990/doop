@@ -446,7 +446,7 @@ async function importIncoming(
     if (upload) throw upload.reason instanceof Error ? upload.reason : new Error(String(upload.reason))
     throw new Error('Couldn’t add the files.')
   }
-  if (error) tellEditFailed(error)
+  if (error) tellEditFailed(error, { canvasId })
   return { landed, pdfPages, frameIds: created.map((frame) => frame.id) }
 }
 

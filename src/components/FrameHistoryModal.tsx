@@ -71,7 +71,12 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
       onClose()
     } catch (err) {
       setError(errorMessage(err, t('panels.historyRestoreFailed')))
-      noteEditFailed(t('panels.historyRestoreFailed'), { error: err, frameId: frame.id }, true)
+      noteEditFailed(t('panels.historyRestoreFailed'), {
+        error: err,
+        frameId: frame.id,
+        canvasId: frame.canvasId,
+        shown: true,
+      })
       setBusy(false)
     }
   }

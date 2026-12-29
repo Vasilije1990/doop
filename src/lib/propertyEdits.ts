@@ -438,9 +438,9 @@ function saveFields(items: Pending[]) {
           targetRequestId: requestId,
         })
     } catch (error) {
-      if (session.disposed) return
-      mark(transient(error) ? 'retry' : 'conflict')
-      tellEditFailed(t('components.changeFailed'), { error, frameId, says: t('components.changeFailed') })
+      if (!session.disposed) mark(transient(error) ? 'retry' : 'conflict')
+      const says = t('components.changeFailed')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown: !session.disposed })
     }
   })
 }
@@ -492,8 +492,8 @@ export function saveInstanceChange(
       if (changed && current())
         push({ type: 'property', canvasId, frameId, instanceId, part, targetRequestId: command.requestId })
     } catch (error) {
-      if (current())
-        tellEditFailed(t('components.changeFailed'), { error, frameId, says: t('components.changeFailed') })
+      const says = t('components.changeFailed')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown: !!current() })
     }
   })
 }
@@ -515,9 +515,10 @@ export async function reverseProperty(entry: Command<'property'>): Promise<Comma
         others,
       )
     } catch (error) {
-      if (!current()) return
-      if (transient(error)) throw new Error(t('components.changeFailed'), { cause: error })
-      tellEditFailed(t('components.propertyChanged'), { error, frameId, says: t('components.propertyChanged') })
+      const shown = !!current()
+      if (shown && transient(error)) throw new Error(t('components.changeFailed'), { cause: error })
+      const says = t('components.propertyChanged')
+      tellEditFailed(says, { error, frameId, canvasId, says, shown })
     }
   })
   return applied

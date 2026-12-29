@@ -402,7 +402,12 @@ export function useFrameDrag({
             .catch((err: unknown) => {
               useStore.getState().patchFrameLocal(frame.id, orig)
               const what = translate('stage.moveElementFailed')
-              tellEditFailed(what, { error: err, frameId: frame.id, says: err instanceof Error ? err.message : what })
+              tellEditFailed(what, {
+                error: err,
+                frameId: frame.id,
+                canvasId: frame.canvasId,
+                says: err instanceof Error ? err.message : what,
+              })
             })
           dropPick()
           return

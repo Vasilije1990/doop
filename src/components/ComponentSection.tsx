@@ -818,11 +818,13 @@ function MainControls({ frame, context }: { frame: Frame; context: Extract<Compo
   const save = () => {
     if (description === def.description) return
     trackComponentInteraction('edit_description')
-    api
-      .updateComponent(frame.canvasId, def.id, { description })
-      .catch((error: unknown) =>
-        tellEditFailed(t('components.descriptionFailed'), { error, says: t('components.descriptionFailed') }),
-      )
+    api.updateComponent(frame.canvasId, def.id, { description }).catch((error: unknown) =>
+      tellEditFailed(t('components.descriptionFailed'), {
+        error,
+        canvasId: frame.canvasId,
+        says: t('components.descriptionFailed'),
+      }),
+    )
   }
   return (
     <div className="flex flex-col gap-2.5">

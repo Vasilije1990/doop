@@ -1102,7 +1102,7 @@ export function CanvasPage({
           if (!hasIncoming(incoming)) return
           pasteFilesCentered(canvasId, incoming).catch((err: Error) => {
             showToast(translate('canvas.pasteImageFailed', { error: err.message }))
-            noteEditFailed('Couldn’t place the files', { error: err }, true)
+            noteEditFailed('Couldn’t place the files', { error: err, canvasId, shown: true })
           })
         }}
       />
@@ -1306,7 +1306,7 @@ function CanvasName({ readOnly }: { readOnly: boolean }) {
               /* the name on screen is what was saved: put the saved one back, unless it was renamed again */
               const now = useStore.getState()
               if (now.canvas?.id === id && now.canvas.name === next) now.renameCanvasLocal(track.name)
-              tellEditFailed(translate('home.renameFailed'), { error: err })
+              tellEditFailed(translate('home.renameFailed'), { error: err, canvasId: id })
             },
           )
           .finally(() => track.pending--)
