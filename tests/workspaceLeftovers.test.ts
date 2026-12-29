@@ -3,7 +3,7 @@ import type { PGlite } from '@electric-sql/pglite'
 import { beforeAll, expect, it } from 'vitest'
 import { migratedPglite } from './support/pgliteSnapshot.ts'
 
-/** Migration 0093 gives a workspace's rows foreign keys. What an earlier deletion left behind would be refused by
+/** Migration 0094 gives a workspace's rows foreign keys. What an earlier deletion left behind would be refused by
  *  them, so the migration removes it, and nothing else. */
 
 let client: PGlite
@@ -47,7 +47,7 @@ async function fill(workspace: string | null) {
 
 it('removes what is left of a workspace that is gone, and keeps the rest', async () => {
   for (const workspace of ['kept', 'gone', null]) await fill(workspace)
-  const migration = new URL('../server/db/migrations/0093_workspace_foreign_keys.sql', import.meta.url)
+  const migration = new URL('../server/db/migrations/0094_workspace_foreign_keys.sql', import.meta.url)
   await client.transaction(async (tx) => {
     for (const statement of readFileSync(migration, 'utf8').split('--> statement-breakpoint')) await tx.exec(statement)
   })
