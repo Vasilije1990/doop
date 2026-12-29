@@ -10,6 +10,7 @@ import * as persist from '../server/db/persist.ts'
 import { tasks as table } from '../server/db/schema.ts'
 import { transaction } from '../server/db/writes/journal.ts'
 import { addQueuedCard, retryCard } from './support/cards.ts'
+import type { AgentTask } from '../shared/types.ts'
 
 /* Agent tasks against an embedded Postgres: whoever looks at them reads what the last change stored. */
 vi.mock('../server/db/index.ts', async () => {
@@ -297,6 +298,23 @@ it('keeps a claim whose answer got lost while Postgres went away', async () => {
   loseNextAnswer()
   vi.spyOn(db, 'transaction').mockRejectedValueOnce(new Error('connect ECONNREFUSED'))
   expect(await actions.takeQueuedCardsFor(canvasId, 'Doop')).toMatchObject([{ id, agentName: 'Doop' }])
+})
+
+it('shows a card as it is when it was stopped before the lost answer to its claim was made good', async () => {
+  const { id } = await queue('A calmer hero')
+  loseNextAnswer()
+  vi.spyOn(db, 'transaction').mockImplementationOnce(async (work) => {
+    await actions.stopCard(canvasId, id, 'Ada')
+    return runTransaction(work)
+  })
+  const shown: AgentTask[] = []
+  actions.wire(
+    (_canvasId, message) => void (message.type === 'task' && shown.push(message.task)),
+    () => {},
+  )
+  expect(await actions.takeQueuedCardsFor(canvasId, 'Doop')).toMatchObject([{ id, agentName: 'Doop' }])
+  expect(shown).toHaveLength(2)
+  for (const card of shown) expect(card).toMatchObject({ id, failureReason: 'Stopped by Ada.' })
 })
 
 it('answers that a card was not queued when Postgres refuses it', async () => {

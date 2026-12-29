@@ -899,6 +899,12 @@ export interface Tried {
   tasks?: AgentTask[]
 }
 
+/** What a change stored, and the same tasks as they are: others may have changed them since, when its answer got lost. */
+export interface ChangedWork {
+  stored: AgentTask[]
+  now: AgentTask[]
+}
+
 const agentsTasks = (canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>) =>
   and(
     eq(t.tasks.canvasId, canvasId),
@@ -913,7 +919,13 @@ const openCards = (canvasId: string) =>
 
 type WorkTx = Pick<Db, 'select' | 'insert' | 'execute'>
 
-async function changeWorkIn(tx: WorkTx, canvasId: string, of: WorkOf, decide: DecideWork, tried: Tried) {
+async function changeWorkIn(
+  tx: WorkTx,
+  canvasId: string,
+  of: WorkOf,
+  decide: DecideWork,
+  tried: Tried,
+): Promise<ChangedWork> {
   const { agent, id } = of === 'cards' ? {} : of
   const line = of === 'cards' ? 'cards' : agent && `agent:${agentKeyOf(agent)}`
   /* calls come side by side: without this, two that each find nothing open would both add a task */
@@ -921,7 +933,12 @@ async function changeWorkIn(tx: WorkTx, canvasId: string, of: WorkOf, decide: De
   const those = id ? oneTask(canvasId, id) : agent ? agentsTasks(canvasId, agent) : openCards(canvasId)
   const work = await tx.select().from(t.tasks).where(those).orderBy(desc(t.tasks.startedAt)).for('update')
   /* the last try held the same locks, so it is over by now (a new task has none, but keeps its id) */
-  if (tried.tasks && tried.transaction && (await landed(tx, tried.transaction))) return tried.tasks
+  if (tried.tasks && tried.transaction && (await landed(tx, tried.transaction))) {
+    const ids = tried.tasks.map(({ id }) => id)
+    const rows = await tx.select().from(t.tasks).where(inArray(t.tasks.id, ids)).for('update')
+    const now = new Map(rows.map((row) => [row.id, taskFromRow(row)]))
+    return { stored: tried.tasks, now: ids.flatMap((taskId) => now.get(taskId) ?? []) }
+  }
   const changed: AgentTask[] = []
   for (const task of decide(work.map(taskFromRow))) {
     const row = storable(taskRow(canvasId, task))
@@ -935,7 +952,7 @@ async function changeWorkIn(tx: WorkTx, canvasId: string, of: WorkOf, decide: De
     tried.transaction = saved.transaction
   }
   tried.tasks = changed
-  return changed
+  return { stored: changed, now: changed }
 }
 
 async function landed(tx: WorkTx, transaction: string): Promise<boolean> {
@@ -943,17 +960,17 @@ async function landed(tx: WorkTx, transaction: string): Promise<boolean> {
   return rows[0]?.status === 'committed'
 }
 
-/** Change tasks, unless the canvas is deleted. Answers what was stored. Without an answer it is tried once more; who
- *  goes on trying after that hands in the same `tried` each time. */
+/** Change tasks, unless the canvas is deleted. Without an answer it is tried once more; who goes on trying after that
+ *  hands in the same `tried` each time. */
 export async function changeWork(
   canvasId: string,
   of: WorkOf,
   decide: DecideWork,
   tried: Tried = {},
-): Promise<AgentTask[]> {
+): Promise<ChangedWork> {
   const change = () =>
     db.transaction(async (tx) =>
-      (await holdCanvas(tx, canvasId)) ? changeWorkIn(tx, canvasId, of, decide, tried) : [],
+      (await holdCanvas(tx, canvasId)) ? changeWorkIn(tx, canvasId, of, decide, tried) : { stored: [], now: [] },
     )
   try {
     return await change()
@@ -969,7 +986,7 @@ export function changeWorkWith(
   canvasId: string,
   of: WorkOf,
   decide: DecideWork,
-  changed: (tasks: AgentTask[]) => void,
+  changed: (work: ChangedWork) => void,
 ) {
   const tried: Tried = {}
   rows.inSteps(async (tx) => changed(await changeWorkIn(tx, canvasId, of, decide, tried)))

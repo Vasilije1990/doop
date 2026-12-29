@@ -21,6 +21,7 @@ import type {
  */
 
 type Persist = typeof import('../../server/db/persist.ts')
+type ChangedWork = import('../../server/db/persist.ts').ChangedWork
 
 const activity: { canvasId: string; item: ActivityItem }[] = []
 
@@ -109,11 +110,12 @@ function workOf(canvasId: string, of: Parameters<Persist['changeWork']>[1]): Age
   return of.id ? [taskOn(canvasId, of.id)].filter((task) => !!task) : openTasksOf(canvasId, of.agent!)
 }
 
-function changeWork(...[canvasId, of, decide]: Parameters<Persist['changeWork']>): AgentTask[] {
-  return decide(workOf(canvasId, of)).map((task) => {
+function changeWork(...[canvasId, of, decide]: Parameters<Persist['changeWork']>): ChangedWork {
+  const stored = decide(workOf(canvasId, of)).map((task) => {
     saveTask(canvasId, task)
     return taskOn(canvasId, task.id)!
   })
+  return { stored, now: stored }
 }
 
 /** Change the stored records that are so; a field set to null is one the record no longer has. */

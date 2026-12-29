@@ -18,16 +18,21 @@ const tell = (canvasId: string, tasks: AgentTask[]) => {
   for (const task of tasks) broadcast(canvasId, { type: 'task', task })
 }
 
-/** Change tasks at once, and tell the room. Answers what was stored. */
+/** Change tasks at once, and tell the room how they are now. Answers what was stored. */
 export async function changeWork(
   canvasId: string,
   of: persist.WorkOf,
   decide: persist.DecideWork,
   tried?: persist.Tried,
 ): Promise<AgentTask[]> {
-  const write = async () => (await persist.changeWork(canvasId, of, decide, tried)).map((task) => ({ canvasId, task }))
-  const changed = await storeNow('tasks', write, ({ task }) => ({ type: 'task', task }))
-  return changed.map(({ task }) => task)
+  let stored: AgentTask[] = []
+  const write = async () => {
+    const changed = await persist.changeWork(canvasId, of, decide, tried)
+    stored = changed.stored
+    return changed.now.map((task) => ({ canvasId, task }))
+  }
+  await storeNow('tasks', write, ({ task }) => ({ type: 'task', task }))
+  return stored
 }
 
 /** `unattended` for work that makes one change of tasks: hands it the `tried` of that change. */
@@ -41,17 +46,17 @@ function changeWorkWithCommit(
   canvasId: string,
   of: persist.WorkOf,
   decide: persist.DecideWork,
-  then: (changed: AgentTask[]) => void = () => {},
+  then: (stored: AgentTask[]) => void = () => {},
 ) {
-  let changed: AgentTask[] = []
+  let changed: persist.ChangedWork = { stored: [], now: [] }
   storeRow(canvasId, (rows) =>
-    persist.changeWorkWith(rows, canvasId, of, decide, (tasks) => {
-      changed = tasks
+    persist.changeWorkWith(rows, canvasId, of, decide, (work) => {
+      changed = work
     }),
   )
   atCommitOn(canvasId, () => () => {
-    then(changed)
-    tell(canvasId, changed)
+    then(changed.stored)
+    tell(canvasId, changed.now)
   })
 }
 

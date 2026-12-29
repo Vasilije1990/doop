@@ -101,7 +101,8 @@ page: [INDEX.md](INDEX.md).
   frame write does to its agent's tasks (`recordFrameWork`: the task it starts, the frame it names) goes with that
   write's commit, and is undone with it (`changeWorkWith`).
   A change that got no answer is tried once more. It may have landed all the same: the next try asks Postgres about the
-  transaction of the last one (`Tried` in `persist.ts`), so a stop, a claim or a hand-off is done and told of once. A
+  transaction of the last one (`Tried` in `persist.ts`), so a stop, a claim or a hand-off is done and told of once,
+  and the room is shown the task as it is by then. A
   run's, a job's or a timer's change goes on being tried while Postgres does not take it (`untilDone`); a step of an
   import is left out instead. Boot first settles what the last
   process left half done (`persist.settleInterruptedWork`): an open status row closes, a job it ran fails,
