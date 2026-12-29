@@ -172,7 +172,7 @@ Who can open a canvas and what they may do on it. Sign-in, accounts and plans ar
   its subscriptions.
 - Everything else a workspace has (members, invites, folders, groups, fonts, agents, skills) refers to its row by a
   foreign key that deletes with it, so Postgres removes all of it or nothing, and refuses what is added to a workspace
-  that is gone. A transaction that writes more than one of these takes the workspace's row first (`holdWorkspace` in
+  that is gone. A transaction that writes more than one of these takes the workspace's row first (`holdWorkspaceRow` in
   `server/db/writes/canvasRow.ts`), as deleting it does, so the two never wait on each other.
 - A workspace's name and settings are read from Postgres and stored before they answer
   (`server/workspaces/workspaces.ts`): a write Postgres refuses changes nothing and answers 503 `not_saved`

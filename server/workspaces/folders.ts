@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid'
 import { db, type Db } from '../db/index.ts'
 import * as t from '../db/schema.ts'
 import { accessWrite } from './accessReads.ts'
-import { holdWorkspace } from '../db/writes/canvasRow.ts'
+import { holdWorkspaceRow } from '../db/writes/canvasRow.ts'
 import { mustSave } from '../db/writes/notSaved.ts'
 import {
   MAX_FOLDER_DEPTH,
@@ -188,7 +188,7 @@ export async function createFolder(
   }
   const made = await accessWrite(
     db.transaction(async (tx) => {
-      await holdWorkspace(tx, workspaceId)
+      await holdWorkspaceRow(tx, workspaceId)
       /* its parent is held while it is made: one deleted meanwhile takes no subfolder (`deleteFolder`) */
       if (parentId) {
         const [parent] = await tx
@@ -353,7 +353,7 @@ export async function renameGroup(group: GroupRecord, name: string): Promise<Gro
 export async function deleteGroup(group: GroupRecord): Promise<void> {
   await accessWrite(
     db.transaction(async (tx) => {
-      await holdWorkspace(tx, group.workspaceId)
+      await holdWorkspaceRow(tx, group.workspaceId)
       await tx
         .delete(t.folderGrants)
         .where(and(eq(t.folderGrants.principalType, 'group'), eq(t.folderGrants.principalId, group.id)))
@@ -409,7 +409,7 @@ const groupsOfWorkspace = (tx: Pick<Db, 'select'>, workspaceId: string) =>
 export async function dropMember(workspaceId: string, userId: string): Promise<void> {
   await accessWrite(
     db.transaction(async (tx) => {
-      await holdWorkspace(tx, workspaceId)
+      await holdWorkspaceRow(tx, workspaceId)
       await tx
         .delete(t.userGroupMembers)
         .where(

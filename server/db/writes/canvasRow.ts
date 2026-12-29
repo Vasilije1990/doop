@@ -63,7 +63,7 @@ export function insertColumns(c: Canvas) {
 /** Hold a workspace's row for the transaction, so it is not deleted meanwhile; false when it is gone. A
  *  transaction that writes more than one thing of a workspace starts with this: deleting the workspace
  *  takes its row first too, so neither waits for rows the other has. */
-export async function holdWorkspace(tx: Pick<Db, 'select'>, workspaceId: string): Promise<boolean> {
+export async function holdWorkspaceRow(tx: Pick<Db, 'select'>, workspaceId: string): Promise<boolean> {
   const rows = await tx
     .select({ id: t.workspaces.id })
     .from(t.workspaces)
