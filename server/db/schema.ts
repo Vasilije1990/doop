@@ -848,6 +848,7 @@ export const customAgents = pgTable(
   (t) => [
     uniqueIndex('custom_agents_scope_handle_idx').on(t.scope, t.handle),
     uniqueIndex('custom_agents_scope_name_idx').on(t.scope, t.name),
+    index('custom_agents_workspace_idx').on(t.workspaceId),
   ],
 )
 
@@ -867,7 +868,10 @@ export const skills = pgTable(
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
-  (t) => [uniqueIndex('skills_scope_handle_idx').on(t.scope, t.handle)],
+  (t) => [
+    uniqueIndex('skills_scope_handle_idx').on(t.scope, t.handle),
+    index('skills_workspace_idx').on(t.workspaceId),
+  ],
 )
 
 /** A workspace's or a person's changes to one built-in agent
@@ -888,7 +892,7 @@ export const agentOverrides = pgTable(
     updatedBy: text('updated_by').notNull(),
     updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.scope, t.roleId] })],
+  (t) => [primaryKey({ columns: [t.scope, t.roleId] }), index('agent_overrides_workspace_idx').on(t.workspaceId)],
 )
 
 /** Named design docs per canvas (brand rules, style recipes) — markdown

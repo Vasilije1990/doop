@@ -48,8 +48,9 @@ async function fill(workspace: string | null) {
 it('removes what is left of a workspace that is gone, and keeps the rest', async () => {
   for (const workspace of ['kept', 'gone', null]) await fill(workspace)
   const migration = new URL('../server/db/migrations/0093_workspace_foreign_keys.sql', import.meta.url)
-  for (const statement of readFileSync(migration, 'utf8').split('--> statement-breakpoint'))
-    await client.exec(statement)
+  await client.transaction(async (tx) => {
+    for (const statement of readFileSync(migration, 'utf8').split('--> statement-breakpoint')) await tx.exec(statement)
+  })
 
   const left = async (table: string, column: string) => {
     const { rows } = await client.query<{ at: string | null }>(`select ${column} as at from ${table} order by 1`)

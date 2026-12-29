@@ -1,3 +1,6 @@
+-- The server before this one still runs: until the keys are there, nothing is added to a workspace or deleted.
+LOCK TABLE "workspaces" IN EXCLUSIVE MODE;--> statement-breakpoint
+LOCK TABLE "folder_grants", "folders", "user_group_members", "user_groups", "workspace_invites", "workspace_members", "fonts", "custom_agents", "agent_overrides", "skills" IN SHARE ROW EXCLUSIVE MODE;--> statement-breakpoint
 -- What a workspace deleted earlier left behind goes first: the keys below would refuse it.
 DELETE FROM "folders" WHERE NOT EXISTS (SELECT 1 FROM "workspaces" WHERE "workspaces"."id" = "folders"."workspace_id");--> statement-breakpoint
 DELETE FROM "user_groups" WHERE NOT EXISTS (SELECT 1 FROM "workspaces" WHERE "workspaces"."id" = "user_groups"."workspace_id");--> statement-breakpoint
@@ -21,4 +24,7 @@ ALTER TABLE "skills" ADD CONSTRAINT "skills_workspace_id_workspaces_id_fk" FOREI
 ALTER TABLE "user_group_members" ADD CONSTRAINT "user_group_members_group_id_user_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "public"."user_groups"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "user_groups" ADD CONSTRAINT "user_groups_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "workspace_invites" ADD CONSTRAINT "workspace_invites_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "workspace_members" ADD CONSTRAINT "workspace_members_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "workspace_members" ADD CONSTRAINT "workspace_members_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "agent_overrides_workspace_idx" ON "agent_overrides" USING btree ("workspace_id");--> statement-breakpoint
+CREATE INDEX "custom_agents_workspace_idx" ON "custom_agents" USING btree ("workspace_id");--> statement-breakpoint
+CREATE INDEX "skills_workspace_idx" ON "skills" USING btree ("workspace_id");
