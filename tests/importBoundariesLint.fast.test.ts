@@ -153,6 +153,58 @@ const LISTED = `POINTING_UP = {
   'ops/gone': ['canvas/store'],
 }`
 
+/** The same for who changes a table, with owners and exceptions of its own. */
+const OWNER_PROBES: [string, string, number][] = [
+  [
+    'server/accounts/keys.ts',
+    "import { db } from '../db/index.ts'\nimport { agentKeys } from '../db/schema.ts'\nexport const add = () => db.insert(agentKeys).values({})",
+    0,
+  ],
+  /* another file may read the table, and may not change it, whatever it calls the table and the transaction */
+  [
+    'server/accounts/reader.ts',
+    "import { db } from '../db/index.ts'\nimport { agentKeys } from '../db/schema.ts'\nexport const all = () => db.select().from(agentKeys)",
+    0,
+  ],
+  [
+    'server/accounts/changer.ts',
+    "import { db } from '../db/index.ts'\nimport { agentKeys as keys } from '../db/schema.ts'\nexport const drop = () => db.transaction((tx) => tx.delete(keys))",
+    1,
+  ],
+  [
+    'server/accounts/namespace.ts',
+    "import { db } from '../db/index.ts'\nimport * as t from '../db/schema.ts'\nexport const set = () => db.update(t.agentKeys).set({})",
+    1,
+  ],
+  /* a folder owns a table for every file in it */
+  [
+    'server/db/writes/rows.ts',
+    "import { frames } from '../schema.ts'\nexport const set = (tx) => tx.update(frames).set({})",
+    0,
+  ],
+  [
+    'server/canvas/rows.ts',
+    "import { frames } from '../db/schema.ts'\nexport const set = (tx) => tx.update(frames)",
+    1,
+  ],
+  [
+    'server/accounts/unowned.ts',
+    "import { user } from '../db/authSchema.ts'\nexport const set = (tx) => tx.update(user)",
+    1,
+  ],
+  /* what is not a table of the schema is left alone */
+  ['server/accounts/map.ts', 'const frames = new Map()\nexport const drop = (id) => frames.delete(id)', 0],
+  /* an exception passes, and one that is no longer needed is asked back */
+  ['server/ops/also.ts', "import { frames } from '../db/schema.ts'\nexport const set = (tx) => tx.update(frames)", 0],
+  [
+    'server/ops/noLonger.ts',
+    "import { frames } from '../db/schema.ts'\nexport const all = (tx) => tx.select().from(frames)",
+    1,
+  ],
+]
+const OWNED = `export const OWNERS = { agentKeys: 'accounts/keys', frames: 'db/' }
+export const ALSO_CHANGING = { 'ops/also': ['frames'], 'ops/noLonger': ['frames'] }`
+
 /** A rule's reports for the probes, oxlint run from `cwd`. */
 const boundaries = (cwd: string) => lint(cwd).filter((d) => d.code === 'boundaries(layers)')
 
@@ -160,14 +212,23 @@ let scratch = ''
 let diagnostics: Diagnostic[] = []
 let linkedDiagnostics: Diagnostic[] = []
 let areaDiagnostics: Diagnostic[] = []
+let ownerDiagnostics: Diagnostic[] = []
 
 beforeAll(async () => {
   const areas = await readFile(path.join(root, 'scripts/lint-server-areas.mjs'), 'utf8')
   const withOwnList = areas.replace(/POINTING_UP = \{[^]*\n\}/, LISTED)
-  scratch = await scratchRepo([...PROBES, ...AREA_PROBES, ['scripts/lint-server-areas.mjs', withOwnList]])
+  scratch = await scratchRepo([
+    ...PROBES,
+    ...AREA_PROBES,
+    ...OWNER_PROBES,
+    ['scripts/lint-server-areas.mjs', withOwnList],
+    ['scripts/lint-table-owners.mjs', OWNED],
+  ])
   const dir = path.join(scratch, 'repo')
   diagnostics = boundaries(dir)
-  areaDiagnostics = lint(dir).filter((d) => d.code === 'boundaries(server-areas)')
+  const all = lint(dir)
+  areaDiagnostics = all.filter((d) => d.code === 'boundaries(server-areas)')
+  ownerDiagnostics = all.filter((d) => d.code === 'boundaries(table-owners)')
   /* the same checkout opened through a link (a junction on Windows, which needs no rights) */
   const linked = path.join(scratch, 'linked')
   await symlink(dir, linked, 'junction')
@@ -235,5 +296,36 @@ describe('server areas lint rule', () => {
     }
     const names = Object.entries(areas.POINTING_UP).flatMap(([file, imported]) => [file, ...imported])
     expect(names.filter((name) => !existsSync(path.join(root, 'server', `${name}.ts`)))).toEqual([])
+  })
+})
+
+describe('table owners lint rule', () => {
+  it.each(OWNER_PROBES)('%s: %s', (file, _source, reports) => {
+    expect(ownerDiagnostics.filter((d) => d.filename === file).map((d) => d.message)).toHaveLength(reports)
+  })
+
+  it('says who owns the table and what to do', () => {
+    const message = (file: string) => ownerDiagnostics.find((d) => d.filename === file)?.message
+    expect(message('server/accounts/changer.ts')).toBe(
+      'Only server/accounts/keys.ts changes the table agentKeys (scripts/lint-table-owners.mjs). Call a function there, and hand it your transaction when the change is part of one.',
+    )
+    expect(message('server/canvas/rows.ts')).toContain('Only server/db/ changes the table frames')
+    expect(message('server/accounts/unowned.ts')).toContain('The table user has no owner yet')
+    expect(message('server/ops/noLonger.ts')).toContain('no longer changes the table frames')
+  })
+
+  it('names tables and files that are there', async () => {
+    const { OWNERS, ALSO_CHANGING } = (await import(path.join(root, 'scripts/lint-table-owners.mjs'))) as {
+      OWNERS: Record<string, string>
+      ALSO_CHANGING: Record<string, string[]>
+    }
+    const schema = await Promise.all(
+      ['schema', 'authSchema'].map((name) => readFile(path.join(root, `server/db/${name}.ts`), 'utf8')),
+    )
+    const tables = new Set(schema.join('\n').match(/(?<=^export const )\w+(?= = pgTable\()/gm))
+    expect([...Object.keys(OWNERS), ...Object.values(ALSO_CHANGING).flat()].filter((t) => !tables.has(t))).toEqual([])
+    const files = [...Object.values(OWNERS), ...Object.keys(ALSO_CHANGING)]
+    const there = (name: string) => existsSync(path.join(root, 'server', name.endsWith('/') ? name : `${name}.ts`))
+    expect(files.filter((name) => !there(name))).toEqual([])
   })
 })

@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AREAS, LOOSE, POINTING_UP, TOP } from './lint-server-areas.mjs'
+import { ALSO_CHANGING, OWNERS } from './lint-table-owners.mjs'
 
 /* The layer boundaries between shared/, src/, actors/ and server/, as an oxlint JS plugin
    (`jsPlugins` in .oxlintrc.json; .context/CODESTYLE.md#layer-boundaries). Each import is
@@ -17,8 +18,9 @@ import { AREAS, LOOSE, POINTING_UP, TOP } from './lint-server-areas.mjs'
    its concern, nor `import.meta.glob`; `import x = require()` cannot occur (erasableSyntaxOnly).
    `server-areas` does the same inside server/, where each area has a folder and the areas stand in
    an order (scripts/lint-server-areas.mjs): a file imports from its own area and those below it.
+   `table-owners` holds each change of a table to the file that owns it (scripts/lint-table-owners.mjs).
 
-   tests/importBoundariesLint.fast.test.ts runs both through oxlint. */
+   tests/importBoundariesLint.fast.test.ts runs all three through oxlint. */
 
 /** The real path, so a checkout opened through a symlink or junction is still inside ROOT. */
 function real(file) {
@@ -256,4 +258,63 @@ const serverAreas = {
   },
 }
 
-export default { meta: { name: 'boundaries' }, rules: { layers, 'server-areas': serverAreas } }
+const SCHEMAS = new Set(['server/db/schema.ts', 'server/db/authSchema.ts'])
+const CHANGES = new Set(['insert', 'update', 'delete'])
+
+const tableOwners = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Let only the owner of a table insert, update and delete its rows.' },
+    schema: [],
+  },
+  create(context) {
+    const { filename, file } = linted(context)
+    if (!file.startsWith('server/')) return {}
+    const name = serverName(file)
+    /* what this file calls the tables: `{ user as authUser }`, and `* as t` for `t.user` */
+    const tables = new Map()
+    const namespaces = new Set()
+    const tableOf = (node) => {
+      if (node?.type === 'Identifier') return tables.get(node.name)
+      if (node?.type === 'MemberExpression' && namespaces.has(node.object.name)) return node.property.name
+      return undefined
+    }
+    const gone = new Set(ALSO_CHANGING[name])
+    return {
+      ImportDeclaration(node) {
+        if (!SCHEMAS.has(resolveImport(filename, node.source.value))) return
+        for (const { type, local, imported } of node.specifiers) {
+          if (type === 'ImportNamespaceSpecifier') namespaces.add(local.name)
+          else tables.set(local.name, imported?.name)
+        }
+      },
+      'CallExpression[callee.type="MemberExpression"]'(node) {
+        if (!CHANGES.has(node.callee.property.name)) return
+        const table = tableOf(node.arguments[0])
+        if (!table) return
+        gone.delete(table)
+        const owner = OWNERS[table]
+        if (owner?.endsWith('/') ? name.startsWith(owner) : name === owner) return
+        if (ALSO_CHANGING[name]?.includes(table)) return
+        context.report({
+          node,
+          message: owner
+            ? `Only server/${owner}${owner.endsWith('/') ? '' : '.ts'} changes the table ${table} (scripts/lint-table-owners.mjs). Call a function there, and hand it your transaction when the change is part of one.`
+            : `The table ${table} has no owner yet: name the file that changes it in OWNERS in scripts/lint-table-owners.mjs.`,
+        })
+      },
+      'Program:exit': () => {
+        for (const table of gone)
+          context.report({
+            loc: { line: 1, column: 0 },
+            message: `This file no longer changes the table ${table}: take that out of ALSO_CHANGING in scripts/lint-table-owners.mjs.`,
+          })
+      },
+    }
+  },
+}
+
+export default {
+  meta: { name: 'boundaries' },
+  rules: { layers, 'server-areas': serverAreas, 'table-owners': tableOwners },
+}

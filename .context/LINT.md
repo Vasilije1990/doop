@@ -52,6 +52,9 @@ or a lint test. The rules code has to follow are in [CODESTYLE.md](CODESTYLE.md#
 - `boundaries/server-areas` reads the areas of `server/`, their order and the imports it lets through from
   `scripts/lint-server-areas.mjs`. A new area gets its place in `AREAS` there. An entry of `POINTING_UP` whose import
   is gone is reported on its file. A file a worker is started from (`new URL('…', import.meta.url)`) is not an import.
+- `boundaries/table-owners` reads who changes which table from `scripts/lint-table-owners.mjs`. It sees `insert`, `update`
+  and `delete` called with a table imported from `server/db/schema.ts` or `authSchema.ts`, not raw SQL or a table handed
+  over as an argument. A new table gets its line in `OWNERS`; an entry of `ALSO_CHANGING` no longer needed is reported.
 - `doop/isolated-functions` is eslint-plugin-unicorn's rule of that name, written out as an oxlint JS plugin with its
   messages kept: the package itself needs ESLint beside it.
 
