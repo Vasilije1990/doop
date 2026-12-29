@@ -2,7 +2,7 @@ import { env } from '../env.ts'
 import { createHmac } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { and, desc, eq, getTableColumns, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, desc, eq, getTableColumns, gt, isNull, lt, or, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { db } from '../db/index.ts'
 import { canvases, webhooks as table } from '../db/schema.ts'
@@ -403,18 +403,18 @@ function sign(secret: string, timestamp: number, body: string): string {
   return `sha256=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`
 }
 
-/** null = not sent and nothing to record: `stillWanted` said no after the
- *  lookup, which is where the owner may have lost the canvas meanwhile. */
+/** `current` answers the hook as it is after the lookup, or nothing when it may no longer have this:
+ *  then null, not sent and nothing to record. */
 async function post(
-  hook: Pick<WebhookRow, 'url' | 'secret'>,
+  hook: WebhookRow,
   payload: Record<string, unknown>,
-  stillWanted: () => boolean | Promise<boolean> = () => true,
+  current: () => Promise<WebhookRow | undefined> = async () => hook,
 ): Promise<WebhookDeliveryResult | null> {
   const problem = await targetProblem(hook.url)
   if (problem) return { ok: false, status: null, error: problem }
-  let wanted: boolean
+  let now: WebhookRow | undefined
   try {
-    wanted = await stillWanted()
+    now = await current()
   } catch (error) {
     /* access could not be read just now: a failed attempt, retried like any other */
     return {
@@ -423,7 +423,9 @@ async function post(
       error: `could not check access: ${error instanceof Error ? error.message : String(error)}`,
     }
   }
-  if (!wanted) return null
+  if (!now) return null
+  /* a new address is looked up first, like any other */
+  if (now.url !== hook.url) return post(now, payload, current)
   const body = JSON.stringify(payload)
   const timestamp = Date.now()
   try {
@@ -435,7 +437,7 @@ async function post(
         'x-doop-event': String(payload.type),
         'x-doop-delivery': String(payload.id),
         'x-doop-timestamp': String(timestamp),
-        'x-doop-signature': sign(hook.secret, timestamp, body),
+        'x-doop-signature': sign(now.secret, timestamp, body),
       },
       body,
       redirect: 'manual',
@@ -457,10 +459,11 @@ async function post(
 }
 
 /** Keep on the row how an attempt went. Attempts to one hook can overlap (a slow failure, then a quick success): only
- *  the latest-started one may speak for the hook's health, so `lastAt` is when an attempt started. One that is not
- *  stored is reported, and the delivery goes on. */
+ *  the latest-started one may speak for the hook's health, so `lastAt` is when an attempt started. Of those started
+ *  in the same millisecond, one that got through does. One that is not stored is reported, and the delivery goes on. */
 async function record(id: string, startedAt: number, result: WebhookDeliveryResult): Promise<void> {
   const error = result.error ?? 'failed'
+  const sameMoment = and(eq(table.lastAt, startedAt), result.ok ? undefined : gt(table.failures, 0))
   const pauses = sql`${table.enabled} and ${table.failures} + 1 >= ${DISABLE_AFTER_FAILURES}`
   const paused = `paused after ${DISABLE_AFTER_FAILURES} failed deliveries in a row (last: ${error})`
   await db
@@ -476,7 +479,7 @@ async function record(id: string, startedAt: number, result: WebhookDeliveryResu
             enabled: sql`${table.enabled} and not (${pauses})`,
           }),
     })
-    .where(and(eq(table.id, id), or(isNull(table.lastAt), lte(table.lastAt, startedAt))))
+    .where(and(eq(table.id, id), or(isNull(table.lastAt), lt(table.lastAt, startedAt), sameMoment)))
     .catch((err: unknown) => reportError(err, { where: 'webhooks.write' }))
 }
 
@@ -489,13 +492,13 @@ async function enabledHook(id: string): Promise<WebhookRow | undefined> {
   return hook
 }
 
-/** Whether an event on this canvas is still this hook's to receive: not
- *  deleted or paused meanwhile, and its owner can still open the canvas.
- *  Asked right before every POST: access can go away during a DNS lookup. */
-async function stillDeliverable({ id, userId }: WebhookRow, canvasId: string): Promise<boolean> {
-  if (!(await enabledHook(id))) return false
+/** The hook as it is now, if an event on this canvas is still its to receive: its
+ *  owner can still open the canvas, and it is not deleted or paused. Asked right
+ *  before every POST: either can change during a DNS lookup. */
+async function stillDeliverable({ id, userId }: WebhookRow, canvasId: string): Promise<WebhookRow | undefined> {
   const canvas = store.canvasIfLoaded(canvasId) ?? (await store.open(canvasId))
-  return !!canvas && hasDurableCanvasAccess(userId, canvas)
+  if (!canvas || !(await hasDurableCanvasAccess(userId, canvas))) return undefined
+  return enabledHook(id)
 }
 
 async function send(

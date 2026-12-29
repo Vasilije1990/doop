@@ -320,6 +320,39 @@ describe('delivery', () => {
     expect((await webhooks.listWebhooks('alice'))[0]).toMatchObject({ failures: 0, lastAt: null })
   })
 
+  it('sends to the address and with the secret the hook has after the lookup', async () => {
+    const { info } = await register()
+    let secret: string | undefined
+    mocks.lookup.mockImplementationOnce(async () => {
+      await webhooks.updateWebhook('alice', info.id, { url: 'https://moved.example.com/doop' })
+      secret = await webhooks.rotateWebhookSecret('alice', info.id)
+      mocks.lookup.mockClear()
+      return [{ address: '93.184.216.34', family: 4 }]
+    })
+    webhooks.onCanvasEvent('c1', { type: 'comment.created', comment: COMMENT, frame: FRAME, actorKind: 'user' })
+    await pass(0)
+    expect(mocks.fetch).toHaveBeenCalledTimes(1)
+    const [url, { headers, body }] = mocks.fetch.mock.calls[0]!
+    expect(url).toBe('https://moved.example.com/doop')
+    expect(mocks.lookup.mock.calls.map(([host]) => host)).toEqual(['moved.example.com'])
+    const signed = createHmac('sha256', secret!).update(`${headers['x-doop-timestamp']}.${body}`).digest('hex')
+    expect(headers['x-doop-signature']).toBe(`sha256=${signed}`)
+  })
+
+  it('sends nothing once the hook is paused while access is read', async () => {
+    const { info } = await register()
+    mocks.lookup.mockImplementationOnce(async () => {
+      mocks.access.mockImplementationOnce(() => {
+        void webhooks.updateWebhook('alice', info.id, { enabled: false })
+        return true
+      })
+      return [{ address: '93.184.216.34', family: 4 }]
+    })
+    webhooks.onCanvasEvent('c1', { type: 'comment.created', comment: COMMENT, frame: FRAME, actorKind: 'user' })
+    await pass(0)
+    expect(mocks.fetch).not.toHaveBeenCalled()
+  })
+
   it('does not retry once the owner can no longer open the canvas', async () => {
     await register()
     mocks.fetch.mockResolvedValueOnce(ok(503))
@@ -331,7 +364,7 @@ describe('delivery', () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('records overlapping attempts in the order they started', async () => {
+  it.each([1, 0])('keeps a late failure from replacing the success of an attempt %i ms after it', async (later) => {
     const { info } = await register()
     let failLate: (v: unknown) => void = () => {}
     mocks.fetch
@@ -339,7 +372,7 @@ describe('delivery', () => {
       .mockResolvedValueOnce(ok(200))
     const slow = webhooks.testWebhook('alice', info.id)
     await settled()
-    await pass(1)
+    await pass(later)
     await webhooks.testWebhook('alice', info.id)
     expect((await webhooks.listWebhooks('alice'))[0]).toMatchObject({ failures: 0, lastStatus: 200 })
     failLate(ok(500))
