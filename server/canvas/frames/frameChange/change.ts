@@ -35,7 +35,7 @@ export interface FrameChange<Name extends JobName, Result> {
    *  and must be synchronous, so that nothing can come between that check and the write. */
   commit: (output: JobOutput<Name>, basis: Basis) => Result
   /** the frame or its canvas was deleted: there is nothing left to change */
-  gone: () => Result
+  gone: () => Result | Promise<Result>
   /** The job reads the frame alone, so a change to the canvas's components, tokens or fonts does not overtake it */
   frameAlone?: boolean
   /** `commit` writes nothing: also for a canvas whose actor does its writing */
@@ -55,7 +55,9 @@ export class CanvasBusyError extends RetryLaterError {
   }
 }
 
-const ATTEMPTS = 3
+/** How often a change is worked out before it is refused. A canvas can get many components at once, and each makes
+ *  what is being changed start again. */
+export const ATTEMPTS = 10
 
 /**
  * How a change that takes heavy work on frame HTML is made: read what it depends on, work it out on a worker, check

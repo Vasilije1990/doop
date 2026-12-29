@@ -2,7 +2,7 @@ import { pendingPropertyCommit } from './frames/propertyCommit.ts'
 import { env } from '../env.ts'
 import { writeServerProperty } from './frames/serverPropertyEdit.ts'
 import { withTokenRestyles } from './components/tokenRestyle.ts'
-import type { Actor, Frame } from '../../shared/types.ts'
+import type { Actor, Canvas, Frame } from '../../shared/types.ts'
 import type { ElementChange } from '../../shared/elementEdit.ts'
 import { newIdSeed } from '../../shared/elementId.ts'
 import type { TokenCommand } from '../../shared/tokenCommands.ts'
@@ -38,12 +38,12 @@ import {
 } from './components/componentActions.ts'
 import { writeDocument } from './frames/frameEdit.ts'
 import {
-  createFromElementWithWorker,
-  createFromHtmlWithWorker,
+  createComponentFromElement,
+  createComponentFromHtml,
   mainFrameOf,
-  restoreRevisionWithWorker,
-  undeleteComponentWithWorker,
-  updateComponentWithWorker,
+  restoreComponentVersion,
+  restoreComponent,
+  updateComponent,
 } from './frames/frameComponents.ts'
 import { changeInstances, detachInFrame, insertInstance } from './frames/frameInstances.ts'
 import { restoreWithWorker } from './frames/frameRestore.ts'
@@ -322,7 +322,7 @@ type ServerTokenCommand<T extends TokenCommand['type']> = Omit<Extract<TokenComm
 }
 
 /** A component made: from new markup (its main goes on the Components page) or from an element
- *  already in a frame (it becomes the main). componentActions.createComponentFromHtml / FromElement. */
+ *  already in a frame (it becomes the main). frameComponents.createComponentFromHtml / FromElement. */
 export type CreateComponentCommand = {
   type: 'create-component'
   from: ({ kind: 'html' } & CreateFromHtml) | ({ kind: 'element' } & CreateFromElement)
@@ -344,7 +344,7 @@ export type CreateComponentsCommand = {
   ids?: CommandIds
 }
 
-/** A component changed (componentActions.updateComponent): its template by find and replace
+/** A component changed (frameComponents.updateComponent): its template by find and replace
  *  or whole, its styles, name, description, props or code. */
 export type UpdateComponentCommand = {
   type: 'update-component'
@@ -617,8 +617,8 @@ const local = {
   ...libraryHost,
   'create-component': (canvasId, { from, actor, ids }) =>
     from.kind === 'html'
-      ? createFromHtmlWithWorker(canvasId, from, actor, seeded(ids))
-      : createFromElementWithWorker(canvasId, from, actor, seeded(ids)),
+      ? createComponentFromHtml(canvasId, from, actor, seeded(ids))
+      : createComponentFromElement(canvasId, from, actor, seeded(ids)),
   'insert-instance': (canvasId, { input, actor, ids }) => insertInstance(canvasId, input, actor, seeded(ids)),
   'change-instances': (canvasId, command) => changeInstances(canvasId, { ...command, ids: seeded(command.ids) }),
   'propagate-frame': (canvasId, command) =>
@@ -627,12 +627,12 @@ const local = {
   'detach-instances': (canvasId, { component, actor }) => detachAllInstances(canvasId, component, actor),
   'create-components': (canvasId, { entries, actor, ids }) => createComponents(canvasId, entries, actor, seeded(ids)),
   'update-component': (canvasId, { component, input, actor, ids }) =>
-    updateComponentWithWorker(canvasId, component, input, actor, seeded(ids)),
+    updateComponent(canvasId, component, input, actor, seeded(ids)),
   'delete-component': (canvasId, { component, actor, ids }) => deleteComponent(canvasId, component, actor, seeded(ids)),
   'restore-component': (canvasId, { component, actor, ids }) =>
-    undeleteComponentWithWorker(canvasId, component, actor, seeded(ids)),
+    restoreComponent(canvasId, component, actor, seeded(ids)),
   'restore-component-version': (canvasId, { component, rev, actor, ids }) =>
-    restoreRevisionWithWorker(canvasId, component, rev, actor, seeded(ids)),
+    restoreComponentVersion(canvasId, component, rev, actor, seeded(ids)),
   'create-frame': documentLocally,
   'write-frame': documentLocally,
   'edit-frame-html': documentLocally,
@@ -788,9 +788,13 @@ function dispatch<const C extends CanvasWrite>(canvasId: string, command: C): Pr
       if (seed) return seed.then(() => dispatch(canvasId, command))
       return runOnActor(canvas, command) as Promise<CanvasWriteResult<C>>
     }
-    const frame = frameWritten(canvasId, command)
-    const run = () => runLocally(canvasId, command)
-    return Promise.resolve(frame ? takeTurn(canvasId, frame, command, run) : run()) as Promise<CanvasWriteResult<C>>
+    const run = () => {
+      const frame = frameWritten(canvasId, command)
+      const write = () => runLocally(canvasId, command)
+      return frame ? takeTurn(canvasId, frame, command, write) : write()
+    }
+    const result = canvas && WRITES_COMPONENTS.has(command.type) ? takeTurn(canvasId, canvas, command, run) : run()
+    return Promise.resolve(result) as Promise<CanvasWriteResult<C>>
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)))
   }
@@ -809,6 +813,17 @@ const WRITES_HTML: ReadonlySet<CanvasWrite['type']> = new Set([
   'restore-version',
   'stamp-element-id',
   'stamp-element-ids',
+])
+
+/** The commands about a canvas's components: each lands after the ones that came before it, whose components it may
+ *  use, and none makes another start over. */
+const WRITES_COMPONENTS: ReadonlySet<CanvasWrite['type']> = new Set([
+  'create-component',
+  'create-components',
+  'update-component',
+  'delete-component',
+  'restore-component',
+  'restore-component-version',
 ])
 
 /** The same for the frame a component's main is in. */
@@ -833,10 +848,10 @@ function elementNamed(command: CanvasWrite): string | undefined {
   return undefined
 }
 
-function takeTurn(canvasId: string, frame: Frame, command: CanvasWrite, write: () => unknown) {
-  if (!writesAhead(frame)) return inOrder(frame, write)
-  const checkPlace = onlyInPlace(frame, elementNamed(command))
-  return inOrder(frame, () => {
+function takeTurn(canvasId: string, written: Frame | Canvas, command: CanvasWrite, write: () => unknown) {
+  if (!writesAhead(written)) return inOrder(written, write)
+  const checkPlace = 'canvasId' in written ? onlyInPlace(written, elementNamed(command)) : undefined
+  return inOrder(written, () => {
     /* what was so when it was submitted may not be so any more */
     checkCommand(canvasId, command)
     checkPlace?.()
