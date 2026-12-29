@@ -261,6 +261,17 @@ const serverAreas = {
 const SCHEMAS = new Set(['server/db/schema.ts', 'server/db/authSchema.ts'])
 const CHANGES = new Set(['insert', 'update', 'delete'])
 
+/** What a name stands for where it is used: the nearest declaration of it. */
+function definitionOf(context, node) {
+  if (node?.type !== 'Identifier') return undefined
+  let scope = context.sourceCode.getScope(node)
+  while (scope && !scope.set.has(node.name)) scope = scope.upper
+  return scope?.set.get(node.name).defs[0]
+}
+
+/** The name of a member, `a.b` or `a['b']`. */
+const propertyOf = ({ computed, property }) => (computed ? property.value : property.name)
+
 const tableOwners = {
   meta: {
     type: 'problem',
@@ -271,25 +282,19 @@ const tableOwners = {
     const { filename, file } = linted(context)
     if (!file.startsWith('server/')) return {}
     const name = serverName(file)
-    /* what this file calls the tables: `{ user as authUser }`, and `* as t` for `t.user` */
-    const tables = new Map()
-    const namespaces = new Set()
+    /** The table an expression names: an import from the schema, whatever this file calls it, or `t.user` of `* as t`. */
     const tableOf = (node) => {
-      if (node?.type === 'Identifier') return tables.get(node.name)
-      if (node?.type === 'MemberExpression' && namespaces.has(node.object.name)) return node.property.name
-      return undefined
+      const member = node?.type === 'MemberExpression'
+      const def = definitionOf(context, member ? node.object : node)
+      if (def?.type !== 'ImportBinding' || !SCHEMAS.has(resolveImport(filename, def.parent.source.value)))
+        return undefined
+      if (!member) return def.node.imported?.name
+      return def.node.type === 'ImportNamespaceSpecifier' ? propertyOf(node) : undefined
     }
     const gone = new Set(ALSO_CHANGING[name])
     return {
-      ImportDeclaration(node) {
-        if (!SCHEMAS.has(resolveImport(filename, node.source.value))) return
-        for (const { type, local, imported } of node.specifiers) {
-          if (type === 'ImportNamespaceSpecifier') namespaces.add(local.name)
-          else tables.set(local.name, imported?.name)
-        }
-      },
       'CallExpression[callee.type="MemberExpression"]'(node) {
-        if (!CHANGES.has(node.callee.property.name)) return
+        if (!CHANGES.has(propertyOf(node.callee))) return
         const table = tableOf(node.arguments[0])
         if (!table) return
         gone.delete(table)

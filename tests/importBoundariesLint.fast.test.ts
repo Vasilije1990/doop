@@ -194,6 +194,22 @@ const OWNER_PROBES: [string, string, number][] = [
   ],
   /* what is not a table of the schema is left alone */
   ['server/accounts/map.ts', 'const frames = new Map()\nexport const drop = (id) => frames.delete(id)', 0],
+  [
+    'server/accounts/shadow.ts',
+    "import { frames } from '../db/schema.ts'\nexport const drop = (cache, frames) => cache.delete(frames)\nexport const all = (tx) => tx.select().from(frames)",
+    0,
+  ],
+  [
+    'server/accounts/column.ts',
+    "import { frames } from '../db/schema.ts'\nexport const drop = (cache) => cache.delete(frames.id)",
+    0,
+  ],
+  /* names in brackets are the same names */
+  [
+    'server/accounts/brackets.ts',
+    "import * as t from '../db/schema.ts'\nexport const drop = (tx) => [tx['delete'](t.frames), tx.update(t['frames'])]",
+    2,
+  ],
   /* an exception passes, and one that is no longer needed is asked back */
   ['server/ops/also.ts', "import { frames } from '../db/schema.ts'\nexport const set = (tx) => tx.update(frames)", 0],
   [
