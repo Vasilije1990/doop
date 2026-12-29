@@ -511,8 +511,8 @@ describe('whole documents from agents and imports', () => {
     let edits = 0
     meanwhile(() => void actions.updateFrame(frame.id, { html: large(`<p>edit ${++edits}</p>`) }, user))
     await expect(save(frame, large('<p>never</p>'))).rejects.toBeInstanceOf(RetryLaterError)
-    expect(run).toHaveBeenCalledTimes(10)
-    expect(frame.html).toBe(large('<p>edit 10</p>'))
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(frame.html).toBe(large('<p>edit 3</p>'))
   })
 
   it('answers nothing for a frame or canvas deleted meanwhile', async () => {
@@ -1380,7 +1380,7 @@ describe('streams into large frames', () => {
     const frame = await streamed()
     const html = frame.html
     let value = 1
-    meanwhile(() => actions.setTokens(canvasId, [{ name: '--ink', value: `#00000${value++}` }], user), 10)
+    meanwhile(() => actions.setTokens(canvasId, [{ name: '--ink', value: `#00000${value++}` }], user), 3)
     await expect(append(frame, '<p>late</p>')).rejects.toThrow(RetryLaterError)
     expect(frame.html).toBe(html)
     expect(await append(frame, '<p>late</p>')).toMatchObject({ ok: true })

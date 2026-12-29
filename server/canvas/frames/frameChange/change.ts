@@ -55,9 +55,7 @@ export class CanvasBusyError extends RetryLaterError {
   }
 }
 
-/** How often a change is worked out before it is refused. A canvas can get many components at once, and each makes
- *  what is being changed start again. */
-export const ATTEMPTS = 10
+const ATTEMPTS = 3
 
 /**
  * How a change that takes heavy work on frame HTML is made: read what it depends on, work it out on a worker, check

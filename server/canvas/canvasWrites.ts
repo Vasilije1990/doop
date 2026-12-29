@@ -2,7 +2,7 @@ import { pendingPropertyCommit } from './frames/propertyCommit.ts'
 import { env } from '../env.ts'
 import { writeServerProperty } from './frames/serverPropertyEdit.ts'
 import { withTokenRestyles } from './components/tokenRestyle.ts'
-import type { Actor, Canvas, Frame } from '../../shared/types.ts'
+import type { Actor, Frame } from '../../shared/types.ts'
 import type { ElementChange } from '../../shared/elementEdit.ts'
 import { newIdSeed } from '../../shared/elementId.ts'
 import type { TokenCommand } from '../../shared/tokenCommands.ts'
@@ -48,7 +48,7 @@ import {
 import { changeInstances, detachInFrame, insertInstance } from './frames/frameInstances.ts'
 import { restoreWithWorker } from './frames/frameRestore.ts'
 import { appendChunk, settleStream } from './frames/frameStream.ts'
-import { inOrder, writesAhead } from './frames/frameChange/order.ts'
+import { inOrder, writesAhead, type Turn } from './frames/frameChange/order.ts'
 import { onlyInPlace } from './frames/frameChange/place.ts'
 import { frameAssets, INLINE_REFUSAL } from './frames/frameAssets.ts'
 import { refuseOverTyping } from './frames/frameInUse.ts'
@@ -724,7 +724,7 @@ export function retriedBrowserEdit(frameId: string, requestId: string) {
 export async function runPropertyWrite(frame: Frame, input: unknown, actor: Actor, principal: string) {
   const { canvasId } = frame
   /* a whole save that came first may still be on a worker */
-  await writesAhead(frame)
+  await writesAhead({ changes: [frame] })
   const revisions = store.revisionsGate(canvasId)
   if (revisions) await revisions
   const seed = pendingSeed(canvasId)
@@ -788,13 +788,9 @@ function dispatch<const C extends CanvasWrite>(canvasId: string, command: C): Pr
       if (seed) return seed.then(() => dispatch(canvasId, command))
       return runOnActor(canvas, command) as Promise<CanvasWriteResult<C>>
     }
-    const run = () => {
-      const frame = frameWritten(canvasId, command)
-      const write = () => runLocally(canvasId, command)
-      return frame ? takeTurn(canvasId, frame, command, write) : write()
-    }
-    const result = canvas && WRITES_COMPONENTS.has(command.type) ? takeTurn(canvasId, canvas, command, run) : run()
-    return Promise.resolve(result) as Promise<CanvasWriteResult<C>>
+    return Promise.resolve(takeTurn(canvasId, command, () => runLocally(canvasId, command))) as Promise<
+      CanvasWriteResult<C>
+    >
   } catch (error) {
     return Promise.reject(error instanceof Error ? error : new Error(String(error)))
   }
@@ -816,7 +812,7 @@ const WRITES_HTML: ReadonlySet<CanvasWrite['type']> = new Set([
 ])
 
 /** The commands about a canvas's components: each lands after the ones that came before it, whose components it may
- *  use, and none makes another start over. */
+ *  use, and after the frames then being written from them (`turnOf`). None makes another write start over. */
 const WRITES_COMPONENTS: ReadonlySet<CanvasWrite['type']> = new Set([
   'create-component',
   'create-components',
@@ -848,16 +844,29 @@ function elementNamed(command: CanvasWrite): string | undefined {
   return undefined
 }
 
-function takeTurn(canvasId: string, written: Frame | Canvas, command: CanvasWrite, write: () => unknown) {
-  if (!writesAhead(written)) return inOrder(written, write)
-  const checkPlace = 'canvasId' in written ? onlyInPlace(written, elementNamed(command)) : undefined
-  return inOrder(written, () => {
+function takeTurn(canvasId: string, command: CanvasWrite, write: () => unknown) {
+  const turn = turnOf(canvasId, command)
+  if (!writesAhead(turn)) return inOrder(turn, write)
+  const frame = frameWritten(canvasId, command)
+  const checkPlace = frame && onlyInPlace(frame, elementNamed(command))
+  return inOrder(turn, () => {
     /* what was so when it was submitted may not be so any more */
     checkCommand(canvasId, command)
     checkPlace?.()
     requireFeeder(canvasId, 'a write that waited its turn')
     return write()
   })
+}
+
+/** A frame is written from the canvas's components, so it waits for a change of theirs, and that for the frame. Writes
+ *  of two frames do not wait for each other. */
+function turnOf(canvasId: string, command: CanvasWrite): Turn {
+  const canvas = store.getCanvas(canvasId)
+  const frame = frameWritten(canvasId, command)
+  const frames = frame ? [frame] : []
+  if (!canvas) return { changes: frames }
+  if (WRITES_COMPONENTS.has(command.type)) return { changes: [...frames, canvas] }
+  return { changes: frames, reads: frame || command.type === 'create-frame' ? [canvas] : [] }
 }
 
 /** Store inline files before dispatch. Local browser saves do this inside
@@ -945,7 +954,7 @@ const lastBrowserSave = new WeakMap<Frame, number>()
 function saveBrowserFrame(canvasId: string, frame: Frame, command: WriteFrameCommand) {
   const { frameId, actor } = command
   const submitted = frame.updatedAt
-  return inOrder(frame, () => {
+  return inOrder(turnOf(canvasId, command), () => {
     checkCommand(canvasId, command)
     if (store.getFrame(frameId) !== frame) return undefined
     requireFeeder(canvasId, 'a write that waited its turn')

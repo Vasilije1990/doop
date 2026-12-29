@@ -232,7 +232,7 @@ page: [INDEX.md](INDEX.md).
   and both texts the map compares are in memory (`mapAtHand`, `server/canvas/frames/frameMaps.ts`). Anything else goes to a
   worker through `changeFrames` (`server/canvas/frames/frameChange/change.ts`), the one way a change that takes heavy work on
   frame HTML is made: read what it depends on, work it out in a job (`server/canvas/frames/frameChange/jobs.ts`), check that the
-  frame, definitions and supplies still stand, commit. If they changed, it works the change out again, ten times
+  frame, definitions and supplies still stand, commit. If they changed, it works the change out again, three times
   at most, and never on the request thread; then it throws `CanvasBusyError` with nothing written. Every
   `RetryLaterError` is a 503 with `Retry-After` over HTTP (code `busy` on the agent API) and an error message to
   an agent's tool. The editor sends such a save or new frame again after that wait, five times in all (`sendWhileBusy`,
@@ -260,9 +260,15 @@ page: [INDEX.md](INDEX.md).
   **Components.** One made, changed, put back to a revision or brought back is a job, whatever its size
   (`server/canvas/frames/frameComponents.ts`, `server/canvas/frames/frameChange/changeComponent.ts`). The command runs on
   the job's copy of the canvas over a host that notes down what it does, in order (`Effect`); the commit does the same on
-  the live store. `create-components` and `delete-component` still run on the main thread. A canvas's component writes
-  land in the order they were sent (`WRITES_COMPONENTS`, `server/canvas/canvasWrites.ts`), so one may use what the one
-  before it makes. Tests in `frameComponents.test.ts`.
+  the live store. `create-components` and `delete-component` still run on the main thread. Tests in
+  `frameComponents.test.ts`.
+
+  **Order.** A canvas's writes
+  run in the order they were sent where one changes what the other changes or reads (`turnOf`, `server/canvas/canvasWrites.ts`;
+  `inOrder`, `server/canvas/frames/frameChange/order.ts`): writes of one frame, writes of components, and a write of a
+  frame beside one of components. So a component may use the one sent just before it, and none makes another write
+  start over. Two frames do not wait for each other, and token writes wait for nobody. Tests in `frameComponents.test.ts`
+  and `canvasWrites.test.ts`.
 
   **Other jobs on large frames.** Restoring a version of a large frame, or a large version, and showing one before it is restored are jobs too
   (`server/canvas/frames/frameRestore.ts`, `server/canvas/frames/frameChange/restoreFrame.ts`; tests in `restoreVersions.test.ts`).

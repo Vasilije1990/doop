@@ -10,7 +10,7 @@ import { requireFeeder } from '../actor/actorWriters.ts'
 import { chunksBySize } from '../../lib/chunks.ts'
 import { canvasSupplies } from '../frames/canvasFaces.ts'
 import { env } from '../../env.ts'
-import { ATTEMPTS, CanvasBusyError } from '../frames/frameChange/change.ts'
+import { CanvasBusyError } from '../frames/frameChange/change.ts'
 import { runJob } from '../frames/frameChange/run.ts'
 import { documentSize, frameSnapshots, readBatchChars, type FrameDocument } from '../frames/frameSnapshot.ts'
 import { WORKER_THRESHOLD } from '../frames/frameThread.ts'
@@ -90,6 +90,8 @@ export class PreparedRestyles {
   }
 }
 
+/** how often the whole canvas is worked out anew because its tokens, fonts or components changed */
+const ATTEMPTS = 3
 /** how often what changed in the frames meanwhile is caught up with: far less each time, unless a large frame is
  *  saved over and over */
 const ROUNDS = 10

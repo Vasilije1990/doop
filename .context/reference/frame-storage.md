@@ -142,7 +142,7 @@ page: [INDEX.md](INDEX.md).
   (`restylesNoFrame` in `shared/tokenCommands.ts`); any other restyle reads only frames whose text could change
   (`mayRestyle`), on the server as in an actor. A large local pass is worked out on a worker ahead of the write
   (`server/canvas/components/tokenRestyle.ts`, the `restyleFrames` job), which writes each frame out from its references too. Frames that
-  changed meanwhile are done again there, and the whole pass where a token, font or component did, ten times at most:
+  changed meanwhile are done again there, and the whole pass where a token, font or component did, three times at most:
   then nothing is written and the answer is a 503 (`CanvasBusyError`), which the editor sends again. The write takes
   each frame by its version and never reads one it did not change. Tests in `largeTokenRename.server.test.ts` and
   `largeCanvasOpen.server.test.ts`. Every rename of

@@ -124,15 +124,14 @@ it('makes one of markup, on the Components page there is by then', async () => {
   expect(store.getFrame('framelong1')!.pageId).toBe('page-first')
 })
 
-it('makes many at once, each after the ones it may use, beside other changes of the canvas', async () => {
-  const frames = Array.from({ length: 4 }, () => screen('<p>Text</p>'))
+it('makes many at once, each after the ones it may use, beside other writes of the canvas', async () => {
   const create = (at: number) =>
     runCanvasWrite(canvasId, {
       type: 'create-component',
       from: {
         kind: 'html',
         name: `Part ${at}`,
-        html: `<b>${at ? `<doop-use component="Part 0"></doop-use>` : 'First'}</b>`,
+        html: `<b>${at ? '<doop-use component="Part 0"></doop-use>' : 'First'}</b>`,
       },
       actor: agent,
     })
@@ -142,21 +141,29 @@ it('makes many at once, each after the ones it may use, beside other changes of 
       input: { frameId: frame.id, component: 'Part 0' },
       actor: user,
     })
-  await create(0)
-  const made = Array.from({ length: 12 }, (_, at) => create(at + 1))
-  await Promise.all([...made, ...frames.map(place)])
-  const last = await Promise.all([
+  const main = store.getFrame((await create(0)).component.mainFrameId!)!
+  const frames = Array.from({ length: 8 }, () => screen('<p>Text</p>'))
+  /* before them, in between and after, with the frame of a main that one of them changes */
+  await Promise.all([
+    ...frames.slice(0, 4).map(place),
+    ...Array.from({ length: 12 }, (_, at) => create(at + 1)),
+    place(main).catch(() => {}),
     runCanvasWrite(canvasId, {
       type: 'update-component',
-      component: 'Part 1',
-      input: { name: 'Renamed' },
+      component: 'Part 0',
+      input: { find: 'First', replace: 'Second' },
       actor: agent,
     }),
-    runCanvasWrite(canvasId, { type: 'delete-component', component: 'Renamed', actor: agent }),
+    ...frames.slice(4).map(place),
+    runCanvasWrite(canvasId, { type: 'delete-component', component: 'Part 1', actor: agent }),
   ])
-  expect(last[1]).toMatchObject({ deleted: 'Renamed' })
-  expect(store.getComponents(canvasId).filter((def) => def.template.includes('<doop-use'))).toHaveLength(12)
-  for (const frame of frames) expect(frame.html).toContain('First')
+  await propagation.whenIdle()
+  const left = store.getComponents(canvasId)
+  expect(left.filter((def) => def.template.includes('<doop-use'))).toHaveLength(12)
+  expect(left.filter((def) => def.deletedAt).map((def) => def.name)).toEqual(['Part 1'])
+  for (const frame of frames) expect(frame.html).toContain('Second')
+  /* nothing was worked out twice */
+  expect(jobsRun().filter((job) => job === 'componentFromHtml')).toHaveLength(13)
 })
 
 it('gives a component a new main when its frame is deleted while the worker had it', async () => {
@@ -228,6 +235,29 @@ it('leaves it alone also where the frame changed while the command waited its tu
   const { component } = await pick(frame, 'header')
   await saved
   expect(component.template).toContain('Title')
+})
+
+it('makes one of the element that was in that place when it was sent, whatever else is in line', async () => {
+  const frame = screen('<!doctype html><html><head></head><body><div><h2>Title</h2></div></body></html>')
+  const other = runCanvasWrite(canvasId, {
+    type: 'create-component',
+    from: { kind: 'html', name: 'Other', html: '<b>Other</b>' },
+    actor: agent,
+  })
+  const picked = runCanvasWrite(canvasId, {
+    type: 'create-component',
+    from: { kind: 'element', name: 'Card', frameId: frame.id, element: 'body > div:nth-of-type(1)' },
+    actor: user,
+  })
+  const saved = runCanvasWrite(canvasId, {
+    type: 'write-frame',
+    frameId: frame.id,
+    patch: { html: frame.html.replace('<body>', '<body><div>First</div>') },
+    actor: user,
+  })
+  const [, { component }] = await Promise.all([other, picked, saved])
+  expect(component.template).toContain('Title')
+  expect(frame.html).toContain('<div>First</div>')
 })
 
 it('changes a component and brings it back, also when its main is gone', async () => {
