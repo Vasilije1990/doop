@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { db } from '../db/index.ts'
 import * as t from '../db/schema.ts'
 import { mustSave } from '../db/writes/notSaved.ts'
@@ -49,16 +49,20 @@ export async function skillsForCanvas(canvas: {
 
 export async function createSkill(scope: AgentScope, userId: string, input: SkillInput): Promise<Skill> {
   const key = scopeKey(scope, userId)
-  if ((await db.$count(t.skills, eq(t.skills.scope, key))) >= MAX_SKILLS)
-    throw new InputError(`a team has room for ${MAX_SKILLS} skills — remove one first`)
   const now = Date.now()
   const [row] = await mustSave(
     'skills.write',
-    db
-      .insert(t.skills)
-      .values({ id: nanoid(10), scope: key, ...input, createdBy: userId, createdAt: now, updatedAt: now })
-      .onConflictDoNothing()
-      .returning(),
+    db.transaction(async (tx) => {
+      /* one at a time for a scope, so two additions cannot both take the last place */
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`skills:${key}`}))`)
+      if ((await tx.$count(t.skills, eq(t.skills.scope, key))) >= MAX_SKILLS)
+        throw new InputError(`a team has room for ${MAX_SKILLS} skills — remove one first`)
+      return tx
+        .insert(t.skills)
+        .values({ id: nanoid(10), scope: key, ...input, createdBy: userId, createdAt: now, updatedAt: now })
+        .onConflictDoNothing()
+        .returning()
+    }),
   )
   if (!row) throw new InputError(`/${input.handle} is already taken here`)
   return toSkill(row)
