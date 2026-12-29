@@ -61,6 +61,8 @@ interface Landing {
   target: DrawingTarget
   /* a frame drawn around shapes stays see-through, or its white would hide them */
   around: boolean
+  /* the frame it goes into, which shows nothing past its edges */
+  into?: Frame
 }
 
 /** The drawings let go but not in their frames yet. Saving one and loading its frame's document take a moment, and
@@ -69,19 +71,18 @@ function useLandings() {
   const [landings, setLandings] = useState<Landing[]>([])
   const count = useRef(0)
   const land = useCallback((drawing: Drawing, target: DrawingTarget, wrap?: boolean) => {
-    const around =
-      !!wrap &&
-      drawing.tool === 'frame' &&
-      shapesInside(currentPageCanvas()?.frames ?? [], drawing, target.pageId).shapes.length > 0
+    const frames = currentPageCanvas()?.frames ?? []
+    const around = !!wrap && drawing.tool === 'frame' && shapesInside(frames, drawing, target.pageId).shapes.length > 0
+    const into = frames.find((f) => f.id === target.frameId)
     const id = ++count.current
-    setLandings((all) => [...all, { id, drawing: onPixelGrid(drawing), target, around }])
+    setLandings((all) => [...all, { id, drawing: onPixelGrid(drawing), target, around, into }])
     const lift = () => setLandings((all) => all.filter((landing) => landing.id !== id))
     let placed = false
     void saveDrawing(drawing, target, {
       wrap,
-      onPlaced: (frameId) => {
+      onPlaced: (frameId, elementId) => {
         placed = true
-        void drawingShown(frameId).then(lift)
+        void drawingShown(frameId, elementId).then(lift)
       },
     }).then(() => {
       if (!placed) lift()
@@ -545,10 +546,17 @@ function DrawingPreview({
   return <DraftBox d={d} />
 }
 
+/* `box` cut off at the frame's edges. An edge it does not reach is a negative inset, so a stroke still spills past it. */
+function clipTo(frame: Frame, box: Drawing): string {
+  const right = box.x + box.width - frame.x - frame.width
+  const bottom = box.y + box.height - frame.y - frame.height
+  return `inset(${frame.y - box.y}px ${right}px ${bottom}px ${frame.x - box.x}px)`
+}
+
 /* The drawing as its frame will show it, made by what makes the frame's own markup, in the ring the selection puts on
    it there: the frame takes over without a change on screen. */
 const LandingDrawing = memo(function LandingDrawing({ landing }: { landing: Landing }) {
-  const { drawing: d, target, around } = landing
+  const { drawing: d, target, around, into } = landing
   const here = useStore((s) => s.canvas?.id === target.canvasId && s.activePageId === target.pageId)
   const ink = drawingInk(target, usePaper().tone)
   const layer = useRef<HTMLDivElement>(null)
@@ -565,6 +573,7 @@ const LandingDrawing = memo(function LandingDrawing({ landing }: { landing: Land
       <div
         ref={layer}
         className={cn('absolute inset-0 [&_svg]:overflow-visible', d.tool === 'frame' && !around && 'bg-white')}
+        style={{ clipPath: into && clipTo(into, d) }}
       />
       <div
         className={cn(

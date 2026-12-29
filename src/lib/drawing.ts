@@ -207,12 +207,13 @@ export function drawingDocument(drawing: Drawing, ink = DRAWING_INK): string {
  *  gesture survive. Use the normal API for collaboration and tracked history.
  *  `wrap` (frames dragged out, not the click-placed one) takes in the
  *  standalone shapes the new frame encloses, where they showed. `onPlaced`
- *  is told the frame holding the drawing once the open canvas has it, and
- *  nothing when it was not saved or the person has left. */
+ *  is told the frame holding the drawing once the open canvas has it, with
+ *  the drawing's id in a frame that was there before, and nothing when it
+ *  was not saved or the person has left. */
 export function saveDrawing(
   drawing: Drawing,
   target: DrawingTarget,
-  options?: { wrap?: boolean; name?: string; onPlaced?: (frameId: string) => void },
+  options?: { wrap?: boolean; name?: string; onPlaced?: (frameId: string, elementId?: string) => void },
 ): Promise<void> {
   // Read now, not when the queue reaches this save: the ink matches the paper the person drew on.
   const ink = drawingInk(target, currentPaper(target.pageId).tone)
@@ -253,7 +254,7 @@ export function saveDrawing(
          its broadcast reached us. Never replace that document with this one. */
       await commitVersionedFrame(frame, { html }, session)
       if (session.disposed || useStore.getState().canvas?.id !== target.canvasId) return
-      options?.onPlaced?.(frame.id)
+      options?.onPlaced?.(frame.id, el.id)
       if (useStore.getState().activePageId === target.pageId) {
         useStore.getState().select(frame.id)
         useStore.getState().pickElement({ frameId: frame.id, selector: `#${el.id}` })
@@ -320,25 +321,41 @@ export function saveDrawing(
   return queueDrawingSave(target.canvasId, save, 'Couldn’t save the drawing. Please try again.')
 }
 
-/** Until the frame a drawing went into shows it, or is not where it was drawn any more: deleted (an undo), hidden,
- *  moved, or left behind with its canvas. */
-export function drawingShown(frameId: string): Promise<void> {
+/* how long a drawing waits for its frame: one that fails to open must not keep it for good */
+const SHOWN_WITHIN_MS = 30_000
+
+/** Until the frame a drawing went into shows it, however slowly it loads, or the drawing is not where it was made any
+ *  more: its frame deleted (an undo), hidden, moved, resized or left behind with its canvas, or `elementId`, the
+ *  drawing in a frame that was there before, taken out again. */
+export function drawingShown(frameId: string, elementId?: string): Promise<void> {
   const find = () => useStore.getState().canvas?.frames.find((f) => f.id === frameId)
   const drawn = find()
   if (!drawn) return Promise.resolve()
   return new Promise((resolve) => {
+    let over = false
+    let { html } = drawn
     const unsubscribe = useStore.subscribe(() => {
       const now = find()
-      if (!now || now.hidden || now.x !== drawn.x || now.y !== drawn.y) done()
+      if (!now || now.hidden || (['x', 'y', 'width', 'height'] as const).some((key) => now[key] !== drawn[key]))
+        return done()
+      /* the text is searched only when it is another one: the store tells of every pointer move */
+      if (now.html === html) return
+      html = now.html
+      if (elementId && !html.includes(elementId)) done()
     })
     function done() {
+      over = true
       unsubscribe()
       resolve()
     }
-    void showFrameDocument(frameId).then(() => {
+    async function shows() {
+      const until = Date.now() + SHOWN_WITHIN_MS
+      /* false when the frame has not answered in time, not when it never will */
+      while (!over && Date.now() < until && !(await showFrameDocument(frameId)));
       /* the runtime answers as the document changes; its paint is up to two frames behind that */
       requestAnimationFrame(() => requestAnimationFrame(done))
-    })
+    }
+    void shows()
   })
 }
 

@@ -16,8 +16,9 @@ page: [INDEX.md](INDEX.md).
   Tests: `zoomTool.fast.test.ts`, the Zoom cases in `tools.fast.test.ts`.
 - A finished drawing never leaves the screen: from the release (or the end of a text or path) until its frame shows it,
   `LandingDrawing` (`CanvasDrawing.tsx`) draws it in place from the markup the frame gets, in the ring its selection
-  will wear. `saveDrawing` names the frame through `onPlaced` and `drawingShown` waits for its document; an undo, a move
-  or a failed save ends it sooner. A frame drawn around shapes stays see-through meanwhile, so they stay in sight.
+  will wear. `saveDrawing` names the frame through `onPlaced` and `drawingShown` waits for its document, however slowly
+  it loads (30 seconds at most); an undo, a move, a resize or a failed save ends it sooner. Drawn into a frame, it is
+  cut off at the frame's edges. A frame drawn around shapes stays see-through meanwhile, so they stay in sight.
   Tests: `drawingLanding.browser.test.ts`.
 - `src/lib/drawing.ts` creates rectangles, circles, straight and cubic Bézier SVG paths, text and empty
   frames through the existing frame API. Drawing inside a frame appends a positioned HTML/SVG
