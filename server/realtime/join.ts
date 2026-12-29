@@ -88,6 +88,7 @@ async function joinAsGuest(
 ) {
   const changes = joinMark(canvasId)
   const role = canvas && (await guestCanvasRole(canvas))
+  const team = canvas && (await teamOfCanvas(canvas))
   if (!canvas || !role || !pageId || ws.readyState !== WebSocket.OPEN) {
     ws.close(4401, 'unauthorized')
     return
@@ -116,7 +117,7 @@ async function joinAsGuest(
       ...shown,
       role,
       landingPageId: landingPageOf(canvas),
-      team: teamOfCanvas(canvas),
+      team,
       frameStatuses: actions.frameStatusesFor(canvas.id),
     },
     loadedPageIds: opened.loadedPageIds,
@@ -223,8 +224,9 @@ export async function joinRoom(
     const changes = joinMark(msg.canvasId)
     /* finished before joining, so a room broadcast cannot reach the socket ahead of init */
     reading = hearWhileReading(msg.canvasId)
-    const [{ role, approver }, tasks, feedback, comments, decisions, proposals] = await Promise.all([
+    const [{ role, approver }, team, tasks, feedback, comments, decisions, proposals] = await Promise.all([
       canvasAccessFor(session.user.id, canvas),
+      teamOfCanvas(canvas),
       persist.readTasks(msg.canvasId),
       persist.readFeedback(msg.canvasId),
       persist.readComments(msg.canvasId),
@@ -292,7 +294,7 @@ export async function joinRoom(
         role,
         approver: approver && !silent,
         landingPageId: landingPageOf(canvas),
-        team: teamOfCanvas(canvas),
+        team,
         frameStatuses: actions.frameStatusesFor(canvas.id),
       },
       loadedPageIds: opened.loadedPageIds,

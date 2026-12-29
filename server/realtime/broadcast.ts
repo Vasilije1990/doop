@@ -58,6 +58,7 @@ const READ_AT_JOIN: ReadonlySet<ServerMessage['type']> = new Set([
   'decision',
   'decision:deleted',
   'proposal',
+  'team',
 ])
 /** the joins reading it now, and what their rooms heard of it since they began */
 const reads = new Set<{ canvasId: string; heard: ServerMessage[] }>()
