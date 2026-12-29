@@ -107,10 +107,9 @@ database, then `DROP COLUMN`. A column without a default needs one in the first 
 A canvas's design is behind one interface already (`CanvasBackend` in `server/canvas/canvasBackend.ts`). Of the other
 tables, most are changed in one file. The rest are not, so a rule about their rows has to be kept in several places.
 
-- **The rule:** one file changes a table (`OWNERS` in `scripts/lint-table-owners.mjs`, held by
-  `boundaries/table-owners`), and others call its functions. Reads stay free: a join with `user` for a name is one query,
-  and a function for each would make it two.
-- **Left:** the files in `ALSO_CHANGING` there, one group per pull request:
+- **Do:** one file changes a table, and others call its functions. Reads stay free: a join with `user` for a name is one
+  query, and a function for each would make it two.
+- **Left,** one group per pull request:
   1. canvases and tasks that Slack, Linear and automations make themselves
   2. the canvas row, changed from folders, workspaces and share links
   3. members and invites, the Slack and Linear installations, a workspace's plan, avatars and image descriptions

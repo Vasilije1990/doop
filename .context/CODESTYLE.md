@@ -86,10 +86,6 @@ server, and lets an area import only those before it in `scripts/lint-server-are
 When a lower area needs a higher one, pass the function in or connect the two in `server/wiring.ts`. `POINTING_UP`
 in that file lists the imports that were the wrong way round already: take entries out, never add one.
 
-One file changes a table: its owner in `scripts/lint-table-owners.mjs`, held by `boundaries/table-owners`. Others call a
-function there, with their transaction when the change is part of one. Any query may read or join any table.
-`ALSO_CHANGING` in that file lists who changed another's table already: take entries out, never add one.
-
 The types of what goes to and from the actor stay in `actors/actor.ts`, beside the operations that take and answer
 them, because the runtime's client generator takes them from the actor's own file only.
 

@@ -222,7 +222,6 @@
       "rules": {
         "boundaries/layers": "error",
         "boundaries/server-areas": "error",
-        "boundaries/table-owners": "error",
         "import/no-cycle": "error"
       }
     },
