@@ -366,7 +366,9 @@ async function visit(job: Job, task: FrameTask, state: TaskState, frameId: strin
       approvalLost: outcome.touched.approvalLost || !!before?.approvalLost,
     })
   }
-  if (outcome.requeue && !again(state, frameId, componentIds))
+  /* a frame left out of a propagation catches up when it is next written or read; nothing makes up for a detach */
+  const tries = task === 'detach' ? Infinity : MAX_ATTEMPTS
+  if (outcome.requeue && !again(state, frameId, componentIds, tries))
     console.error(`[propagation] frame ${frameId} kept changing; left for its own next write`, job.canvasId)
 }
 
@@ -396,9 +398,9 @@ function answered<T>(run: (turn: FrameTurn) => T | Promise<T>): Promise<T> {
 }
 
 /** Put the frame back in the queue for another try; false once it has had its tries. */
-function again(state: TaskState, frameId: string, componentIds: string[]): boolean {
+function again(state: TaskState, frameId: string, componentIds: string[], tries = MAX_ATTEMPTS): boolean {
   const attempts = (state.attempts.get(frameId) ?? 0) + 1
-  if (attempts >= MAX_ATTEMPTS) return false
+  if (attempts >= tries) return false
   state.attempts.set(frameId, attempts)
   const waiting = state.todo.get(frameId)
   if (waiting) for (const id of componentIds) waiting.add(id)

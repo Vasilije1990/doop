@@ -137,6 +137,16 @@ it('cuts every instance loose in the background, frame by frame, also in one tha
   expect(JSON.stringify(sent)).toContain('detached 4 instances of “Badge” in 2 frames')
 })
 
+it('cuts them loose however often the canvas changes meanwhile', async () => {
+  const frame = screen()
+  let value = 1
+  meanwhile(() => actions.createTokens(canvasId, [{ name: `--t${value++}`, type: 'color', value: '#123456' }], user), 8)
+  await detachAll()
+  await propagation.whenIdle()
+  expect(jobsRun()).toHaveLength(9)
+  expect(instancesIn(frame)).toEqual([])
+})
+
 it('takes the same way in a small frame', async () => {
   const frame = screen('<p>Small</p>')
   const { instanceId } = await insert(frame)
