@@ -511,7 +511,7 @@ class Store {
    * The one way to have other canvases' components and tokens in memory before reading
    * them: what a canvas reaches into when it is opened, and every route and tool that reads
    * across canvases (an import, the lists of what can be imported, a library asked which
-   * canvases use it). Reads the ones still in their actors, a few at a time, and answers the
+   * canvases use it). Reads what of them is not in memory, a few at a time, and answers the
    * ones that could not be read. `tolerant`: such a canvas is logged, left as it is and
    * named in the answer, for the caller to leave out; otherwise the first one rejects.
    * Read them afterwards with `componentsIfLoaded` / `tokensIfLoaded`, which answer nothing
@@ -523,14 +523,13 @@ class Store {
     const ids = [...new Set(canvasIds)]
     /* asked for counts as used, so one already in memory stays while its reader works */
     for (const id of ids) if (this.canvases.has(id)) this.lifecycle.useCanvas(id)
-    /* a canvas not in memory is read whole first (`readIn`); one with no row is left out */
-    const asleep = ids.filter((id) => this.contentAsleep.has(id) || !this.canvases.has(id))
     /* an actor answers one call at a time, and each canvas is a few: several canvases at once */
     let next = 0
     const reader = async () => {
-      while (next < asleep.length) {
-        const id = asleep[next++]!
+      while (next < ids.length) {
+        const id = ids[next++]!
         try {
+          /* a canvas not in memory is read whole first; one with no row is left out */
           if (this.canvases.has(id) || (await this.lifecycle.readIn(id)))
             await Promise.all([this.readContent(id), ...(this.loadKept(id) ?? [])])
         } catch (error) {
@@ -540,7 +539,7 @@ class Store {
         }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(CONTENT_READS_AT_ONCE, asleep.length) }, reader))
+    await Promise.all(Array.from({ length: Math.min(CONTENT_READS_AT_ONCE, ids.length) }, reader))
     return unavailable
   }
 

@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { db } from '../server/db/index.ts'
 import * as t from '../server/db/schema.ts'
 import { addFont, deleteFont, fontsForCanvas, listFonts } from '../server/assets/fonts.ts'
-import { dropLibraries, holdLibrary } from '../server/assets/fontLibrary.ts'
+import { dropLibraries, holdLibrary, removeFace } from '../server/assets/fontLibrary.ts'
 import { woff2 } from './fontFiles.ts'
 
 /** Uploads that race each other, a deletion of their workspace, or a canvas being opened. Storing a file takes a while
@@ -62,6 +62,21 @@ describe('the fonts an open canvas designs with', () => {
     expect(families(canvas)).toEqual(['New Sans'])
     await deleteFont(font.id, 'reader')
     expect(families(canvas)).toEqual([])
+  })
+
+  it('follow a stored change without asking Postgres again, which could fail', async () => {
+    const canvas = { ownerId: 'remover' }
+    const font = await addFont(personal, { id: 'remover', name: 'R' }, woff2({ family: 'Old Sans' }), 'a.woff2')
+    await holdLibrary(canvas)
+    const reads = vi.spyOn(db, 'select').mockImplementation(() => {
+      throw new Error('Postgres is away')
+    })
+    try {
+      await removeFace(font.id, canvas)
+      expect(families(canvas)).toEqual([])
+    } finally {
+      reads.mockRestore()
+    }
   })
 
   it('have a font stored while they were being read', async () => {

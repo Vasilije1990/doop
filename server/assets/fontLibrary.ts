@@ -7,7 +7,8 @@ import type { FontScope } from '../../shared/fonts.ts'
 /**
  * Font libraries (shared/fonts.ts), read from and written to Postgres. A frame write reads the fonts of its canvas midway,
  * where it cannot wait, so the libraries open canvases design with are held in memory (server/canvas/heldFonts.ts):
- * read when a canvas is opened, again by the next opening once 10 s have passed, and after every change made here.
+ * read when a canvas is opened and again by the next opening once 10 s have passed, and kept up with every change made
+ * here.
  */
 
 export type FontRow = typeof t.fonts.$inferSelect
@@ -59,15 +60,18 @@ export function holdLibrary(library: FontLibrary): Promise<void> | undefined {
 }
 
 async function readAgain(library: FontLibrary): Promise<void> {
-  const key = keyOf(library)
   const nth = ++reads
   const readAt = Date.now()
-  const rows = await readFaces(library)
+  hold({ library, rows: await readFaces(library), readAt, nth })
+}
+
+function hold(next: HeldLibrary): void {
+  const key = keyOf(next.library)
   const before = held.get(key)
   /* a slow read never replaces one that began after it */
-  if (before && before.nth > nth) return
-  held.set(key, { library, rows, readAt, nth })
-  if (idsOf(before?.rows) !== idsOf(rows)) noteFontLibraryChanged(library)
+  if (before && before.nth > next.nth) return
+  held.set(key, next)
+  if (idsOf(before?.rows) !== idsOf(next.rows)) noteFontLibraryChanged(next.library)
 }
 
 const idsOf = (rows: readonly FontRow[] | undefined) =>
@@ -76,9 +80,10 @@ const idsOf = (rows: readonly FontRow[] | undefined) =>
     .sort()
     .join()
 
-/** A change was stored: what is held, or being read for a canvas that opens, follows before it is answered. */
-async function changed(library: FontLibrary): Promise<void> {
-  if (held.has(keyOf(library)) || reading.has(keyOf(library))) await readAgain(library)
+/** A change was stored that left these faces: what is held, or being read for a canvas that opens, follows before it
+ *  is answered. */
+function changed(library: FontLibrary, rows: FontRow[]): void {
+  if (held.has(keyOf(library)) || reading.has(keyOf(library))) hold({ library, rows, readAt: Date.now(), nth: ++reads })
 }
 
 /** Let go of the libraries `unused` passes, but for one just read: a canvas may be on its way into it. */
@@ -88,9 +93,10 @@ export function dropLibraries(unused: (library: FontLibrary) => boolean): void {
 
 /** Called inside the library queue after checking membership and plan limits. */
 export async function replaceFace(row: FontRow, library: FontLibrary): Promise<void> {
-  await db.transaction(async (tx) => {
+  const left = await db.transaction(async (tx) => {
     await tx.insert(t.fonts).values(row)
-    const same = (await readFaces(library, tx)).filter(
+    const faces = await readFaces(library, tx)
+    const same = faces.filter(
       (other) =>
         other.id !== row.id &&
         other.family.toLowerCase() === row.family.toLowerCase() &&
@@ -98,13 +104,17 @@ export async function replaceFace(row: FontRow, library: FontLibrary): Promise<v
         other.style === row.style,
     )
     for (const old of same) await tx.delete(t.fonts).where(eq(t.fonts.id, old.id))
+    return faces.filter((face) => !same.includes(face))
   })
-  await changed(library)
+  changed(library, left)
 }
 
 export async function removeFace(id: string, library: FontLibrary): Promise<void> {
-  await db.delete(t.fonts).where(eq(t.fonts.id, id))
-  await changed(library)
+  const left = await db.transaction(async (tx) => {
+    await tx.delete(t.fonts).where(eq(t.fonts.id, id))
+    return readFaces(library, tx)
+  })
+  changed(library, left)
 }
 
 const libraryChains = new Map<string, Promise<unknown>>()
