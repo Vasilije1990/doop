@@ -38,7 +38,7 @@ import { runOperation, WorkBudgetError } from '../workBudget.ts'
  * canvas is loaded and held (store.load / store.hold) until its queue drains.
  *
  * What is done to a frame belongs to the task's handler (actions/propagation.ts registers
- * `propagate`, componentActions.ts `detach`); this file only decides which
+ * `propagate`, frames/frameInstances.ts `detach`); this file only decides which
  * frame is next and when. The server sends each frame's turn through the canvas
  * write entry (server/canvas/canvasWrites.ts routes both tasks with `routeFrameTask` as it
  * loads), so a frame's turn is a command like any other write. Where nothing has
