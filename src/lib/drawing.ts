@@ -218,6 +218,8 @@ export function saveDrawing(
 ): Promise<void> {
   // Read now, not when the queue reaches this save: the ink matches the paper the person drew on.
   const ink = drawingInk(target, currentPaper(target.pageId).tone)
+  // So is the frame's corner: a frame moved before the save takes the drawing along.
+  const drawnIn = useStore.getState().canvas?.frames.find((f) => f.id === target.frameId)
   const save = async (session: EditorSession) => {
     // This gesture is complete. Navigation only cancels drafts; queued saves
     // still belong to their recorded canvas/page, not the current viewport.
@@ -241,8 +243,9 @@ export function saveDrawing(
         return
       }
       const doc = new DOMParser().parseFromString(frame.html, 'text/html')
-      const dx = frame.x + at.x
-      const dy = frame.y + at.y
+      const corner = drawnIn ?? frame
+      const dx = corner.x + at.x
+      const dy = corner.y + at.y
       // Path points and bounds must use the same coordinate system.
       const local = onPixelGrid({
         ...drawing,
@@ -328,9 +331,9 @@ export function saveDrawing(
 /* how long a drawing waits for its frame: one that fails to open must not keep it for good */
 const SHOWN_WITHIN_MS = 30_000
 
-/** Until the frame a drawing went into shows it, however slowly it loads, or the drawing is not where it was made any
- *  more: its frame deleted (an undo), hidden, moved, resized or left behind with its canvas, or `elementId`, the
- *  drawing in a frame that was there before, taken out again. */
+/** Until the frame a drawing went into shows it, however slowly it loads, or there is nothing to wait for: the frame is
+ *  gone or left behind with its canvas, one made for the drawing was hidden, moved or resized meanwhile, or
+ *  `elementId`, the drawing in a frame that was there before, was taken out again. */
 export function drawingShown(frameId: string, elementId?: string): Promise<void> {
   const find = () => useStore.getState().canvas?.frames.find((f) => f.id === frameId)
   const drawn = find()
@@ -340,12 +343,15 @@ export function drawingShown(frameId: string, elementId?: string): Promise<void>
     let { html } = drawn
     const unsubscribe = useStore.subscribe(() => {
       const now = find()
-      if (!now || now.hidden || (['x', 'y', 'width', 'height'] as const).some((key) => now[key] !== drawn[key]))
-        return done()
+      if (!now) return done()
+      if (!elementId) {
+        if (now.hidden || (['x', 'y', 'width', 'height'] as const).some((key) => now[key] !== drawn[key])) done()
+        return
+      }
       /* the text is searched only when it is another one: the store tells of every pointer move */
       if (now.html === html) return
       html = now.html
-      if (elementId && !html.includes(elementId)) done()
+      if (!html.includes(elementId)) done()
     })
     function done() {
       over = true

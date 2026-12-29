@@ -2,6 +2,7 @@ import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/render/screenshot'
 import { frameBarrier, nextFrames } from './browser'
+import type { Frame } from '../shared/types'
 import { drag, drawingPage, holdReplies, holdSaves, layerFrame, page, seedFrames, waitForFrames } from './drawingPage'
 
 /* A finished drawing stays on screen from the release until its frame shows it: the save has to be answered and the
@@ -175,5 +176,57 @@ describe.skipIf(!findBrowserPath())('a drawing on its way into its frame', { tim
     await landed()
     expect(await colorAt(700, 380)).toEqual(GRAY)
     expect(await colorAt(850, 380)).toEqual(paper)
+  })
+
+  it('goes along with a frame moved while the shape is saved, and away with one hidden', async () => {
+    const frame = { ...layerFrame(''), width: 300, height: 200 }
+    await seedFrames([frame])
+    await frameBarrier(page)
+    const paper = await colorAt(1100, 700)
+    const answer = holdSaves()
+    await page.keyboard.press('r')
+    await drag([300, 300], [500, 450])
+    const change = (patch: Partial<Frame>) =>
+      page.evaluate((f) => void window.drawingHarness.room(f), { ...frame, updatedAt: 1, ...patch })
+    /* 150 to the right, at 200%: what was at 320 is at 620 */
+    await change({ x: frame.x + 150 })
+    expect(await colorAt(320, 380)).toEqual(paper)
+    expect(await colorAt(620, 380)).toEqual(GRAY)
+    await change({ hidden: true })
+    expect(await landing()).toBe(0)
+    answer()
+  })
+
+  it('stays behind a frame in front of its own', async () => {
+    const frame = { ...layerFrame(''), width: 300, height: 200 }
+    const green = '<!doctype html><html><body style="margin:0;background:#00ff00"></body></html>'
+    await seedFrames([frame, { ...frame, id: 'front', name: 'Front', x: 170, createdAt: 1, html: green }])
+    await frameBarrier(page, 'iframe[title="Front"]')
+    const answer = holdSaves()
+    await page.keyboard.press('r')
+    await drag([250, 300], [600, 450])
+    expect(await landing()).toBe(1)
+    expect(await colorAt(300, 380)).toEqual(GRAY)
+    expect(await colorAt(500, 380)).toEqual([0, 255, 0])
+    answer()
+    await landed()
+    expect(await colorAt(300, 380)).toEqual(GRAY)
+    expect(await colorAt(500, 380)).toEqual([0, 255, 0])
+  })
+
+  it('is turned with its frame', async () => {
+    await seedFrames([{ ...layerFrame(''), width: 300, height: 200, rotation: 90 }])
+    await frameBarrier(page)
+    const answer = holdSaves()
+    await page.keyboard.press('r')
+    /* 80 by 40 at (110, 20) in the frame, whose centre is (480, 360) on screen: turned, it is at (560, 280) */
+    await drag([400, 200], [560, 280])
+    expect(await landing()).toBe(1)
+    expect(await colorAt(420, 220)).toEqual(WHITE)
+    expect(await colorAt(600, 360)).toEqual(GRAY)
+    answer()
+    await landed()
+    expect(await colorAt(420, 220)).toEqual(WHITE)
+    expect(await colorAt(600, 360)).toEqual(GRAY)
   })
 })

@@ -1,8 +1,6 @@
 import {
-  memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,7 +12,6 @@ import { useStore } from '../lib/store'
 import { useCamera } from '../lib/camera'
 import { currentPageCanvas } from '../lib/pages'
 import { commentsVerdict, htmlVerdict, shapesInside } from '../lib/canvasGroups'
-import { cn } from '../lib/utils'
 import { isDrawingTool, resolvePointerAction, type DrawingTool } from '../lib/tools'
 import { gesture } from '../lib/gesture'
 import { endOpenTextEdit, textEditUnder } from '../lib/textToolTarget'
@@ -23,19 +20,17 @@ import { printSnapGuides } from '../lib/printGuides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
+import { landDrawing } from '../lib/landings'
 import { usePaper } from '../lib/paper'
+import { CanvasLandings } from './LandingDrawings'
 import { Textarea } from './ui/textarea'
 import {
   defaultDrawing,
   drawingBounds,
-  drawingElement,
-  drawingShown,
   drawingTarget,
   nearestPathAnchor,
-  onPixelGrid,
   pathData,
   pathDrawing,
-  saveDrawing,
   DRAWING_FILL,
   drawingInk,
   type Drawing,
@@ -54,43 +49,6 @@ interface Draft {
   verdicts?: Map<string, { html: string; verdict: ReturnType<typeof htmlVerdict> }>
 }
 
-/** A finished drawing on its way into its frame. */
-interface Landing {
-  id: number
-  drawing: Drawing
-  target: DrawingTarget
-  /* a frame drawn around shapes stays see-through, or its white would hide them */
-  around: boolean
-  /* the frame it goes into, which shows nothing past its edges */
-  into?: Frame
-}
-
-/** The drawings let go but not in their frames yet. Saving one and loading its frame's document take a moment, and
- *  nothing else would show it meanwhile. */
-function useLandings() {
-  const [landings, setLandings] = useState<Landing[]>([])
-  const count = useRef(0)
-  const land = useCallback((drawing: Drawing, target: DrawingTarget, wrap?: boolean) => {
-    const frames = currentPageCanvas()?.frames ?? []
-    const around = !!wrap && drawing.tool === 'frame' && shapesInside(frames, drawing, target.pageId).shapes.length > 0
-    const into = frames.find((f) => f.id === target.frameId)
-    const id = ++count.current
-    setLandings((all) => [...all, { id, drawing: onPixelGrid(drawing), target, around, into }])
-    const lift = () => setLandings((all) => all.filter((landing) => landing.id !== id))
-    let placed = false
-    void saveDrawing(drawing, target, {
-      wrap,
-      onPlaced: (frameId, elementId) => {
-        placed = true
-        void drawingShown(frameId, elementId).then(lift)
-      },
-    }).then(() => {
-      if (!placed) lift()
-    })
-  }, [])
-  return { landings, land }
-}
-
 /** Stage owns the pointer capture, including presses over a frame's shield.
  *  The preview lives in world space, so pan/zoom use the same transform as frames. */
 export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
@@ -98,7 +56,6 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   const draftRef = useRef<Draft | null>(null)
   const cleanup = useRef<(() => void) | null>(null)
   const lastPathPress = useRef(0)
-  const { landings, land } = useLandings()
   /* the press a Text tool click's question to its frame belongs to */
   const textPress = useRef(0)
   const [hover, setHover] = useState<(Point & { unsnapped?: boolean }) | null>(null)
@@ -126,9 +83,9 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
       cancel()
       useStore.getState().setTool('select')
       if (drawing.tool === 'text' && !drawing.text?.trim()) return
-      land(drawing, current.target, current.wrap)
+      landDrawing(drawing, current.target, current.wrap)
     },
-    [cancel, land],
+    [cancel],
   )
 
   useEffect(() => {
@@ -379,9 +336,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement | null>) {
   }, [draft])
   const preview = (
     <>
-      {landings.map((landing) => (
-        <LandingDrawing key={landing.id} landing={landing} />
-      ))}
+      <CanvasLandings />
       {draft && (
         <DrawingPreview
           draft={draft}
@@ -545,47 +500,6 @@ function DrawingPreview({
   }
   return <DraftBox d={d} />
 }
-
-/* `box` cut off at the frame's edges. An edge it does not reach is a negative inset, so a stroke still spills past it. */
-function clipTo(frame: Frame, box: Drawing): string {
-  const right = box.x + box.width - frame.x - frame.width
-  const bottom = box.y + box.height - frame.y - frame.height
-  return `inset(${frame.y - box.y}px ${right}px ${bottom}px ${frame.x - box.x}px)`
-}
-
-/* The drawing as its frame will show it, made by what makes the frame's own markup, in the ring the selection puts on
-   it there: the frame takes over without a change on screen. */
-const LandingDrawing = memo(function LandingDrawing({ landing }: { landing: Landing }) {
-  const { drawing: d, target, around, into } = landing
-  const here = useStore((s) => s.canvas?.id === target.canvasId && s.activePageId === target.pageId)
-  const ink = drawingInk(target, usePaper().tone)
-  const layer = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (d.tool !== 'frame') layer.current?.replaceChildren(drawingElement(document, d, true, ink))
-  }, [d, ink, here])
-  if (!here) return null
-  return (
-    <div
-      data-drawing-landing=""
-      className="pointer-events-none absolute z-20"
-      style={{ left: d.x, top: d.y, width: d.width, height: d.height }}
-    >
-      <div
-        ref={layer}
-        className={cn('absolute inset-0 [&_svg]:overflow-visible', d.tool === 'frame' && !around && 'bg-white')}
-        style={{ clipPath: into && clipTo(into, d) }}
-      />
-      <div
-        className={cn(
-          'absolute inset-0',
-          target.frameId
-            ? '[box-shadow:0_0_0_calc(1px/var(--zoom,1))_var(--brand)]'
-            : 'outline-solid outline-brand [outline-width:calc(2px/var(--zoom,1))] [outline-offset:calc(-1px/var(--zoom,1))]',
-        )}
-      />
-    </div>
-  )
-})
 
 /* the draft's outline box: the ring and fill each tool previews with */
 function DraftBox({ d }: { d: Drawing }) {
