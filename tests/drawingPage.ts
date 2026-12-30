@@ -2,7 +2,6 @@ import { afterAll, beforeEach, expect } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import type { TextFormatCommand } from '../src/lib/richText'
 import { fixtureUrl, pagePerTest, type TestPages } from './browser'
-import { pageOpened } from './canvasPageFixture'
 import { savedElement } from './savedElement'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 import type { ImportedSvg } from '../src/lib/svgImport'
@@ -221,8 +220,6 @@ export async function seedFrames(frames: Frame[]) {
       }),
     frames,
   )
-  /* the first canvas a page gets is covered until its designs are drawn */
-  await pageOpened(page)
 }
 
 export async function visibleDrawing(title: string, selector = '[data-doop-drawing]') {
