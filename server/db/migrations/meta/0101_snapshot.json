@@ -2166,12 +2166,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "distilled_at": {
-          "name": "distilled_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {

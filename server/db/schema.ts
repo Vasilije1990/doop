@@ -879,8 +879,6 @@ export const decisions = pgTable(
     fromName: text('from_name').notNull(),
     agentName: text('agent_name'),
     at: bigint('at', { mode: 'number' }).notNull(),
-    /** Read by nothing: when Doop last looked at the decision to suggest a rule. */
-    distilledAt: bigint('distilled_at', { mode: 'number' }),
   },
   (t) => [index('decisions_canvas_idx').on(t.canvasId)],
 )
