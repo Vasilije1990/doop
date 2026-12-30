@@ -130,6 +130,9 @@ export function useLayerDrag(rows: VisibleRow[]) {
     rowsRef.current = rows
   }, [rows])
   const didDrag = useRef(false)
+  /* Find and the other tabs take the list's place: a drag has nowhere to land then */
+  const stopRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopRef.current?.(), [])
 
   function onRowPointerDown(e: ReactPointerEvent<HTMLDivElement>, row: VisibleRow) {
     if (e.button !== 0 || readOnly) return
@@ -139,6 +142,7 @@ export function useLayerDrag(rows: VisibleRow[]) {
     const body = e.currentTarget.closest<HTMLElement>('[data-slot="panel-body"]')
     let active = false
     const finish = () => {
+      stopRef.current = null
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
@@ -167,6 +171,7 @@ export function useLayerDrag(rows: VisibleRow[]) {
       if (target) land(rowsRef.current, row, group, target)
     }
     const onCancel = () => finish()
+    stopRef.current = finish
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
