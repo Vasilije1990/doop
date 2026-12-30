@@ -11,9 +11,13 @@ import type { Frame } from '../shared/types.ts'
    references: nothing writes them out on this thread, and memory does not hold them. */
 
 vi.mock('../server/db/index.ts', () => ({ db: {} }))
-const { answeredCopies, componentsWithoutImports, copyFrames, copySources } =
+vi.mock('../server/db/frameHtmlRows.ts', () => ({
+  loadAssetRefs: async () => new Map([['start', new Set(['filed1'])]]),
+  loadFrameHtml: async () => new Map(),
+}))
+const { answeredCopies, componentLinksFollowing, componentsWithoutImports, copyFrames, copySources } =
   await import('../server/canvas/frames/frameCopies.ts')
-const { htmlLoaded, setHtml } = await import('../server/canvas/frames/frameHtml.ts')
+const { htmlLoaded, setHtml, unloadHtml } = await import('../server/canvas/frames/frameHtml.ts')
 const { keepFrameMap, standingMap } = await import('../server/canvas/frames/frameMaps.ts')
 const { onOperation } = await import('../server/canvas/workBudget.ts')
 
@@ -153,6 +157,71 @@ it('copies the frames as they were when the copy began', async () => {
   setHtml(target.frame, '<p>Edited</p>')
   const { stored } = await copyFrames(sources, { ids, fields: ({ id }) => ({ id: ids.get(id)! }) })
   expect(stored.get('target-copy')!.html).toBe(target.source)
+})
+
+describe('frames out of memory', () => {
+  const json = (value: unknown) => JSON.stringify(value).replaceAll('"', '&quot;')
+  const copyStored = async (frames: Frame[], readStored: (ids: readonly string[]) => Promise<Map<string, string>>) => {
+    const sources = await copySources(
+      'canvas',
+      () => frames,
+      () => true,
+      () => [card],
+      readStored,
+    )
+    return copyFrames(sources, { ids, fields: ({ id }) => ({ id: ids.get(id)! }) })
+  }
+
+  it('are copied as stored, their links and assets following, and stay out of memory', async () => {
+    const overrides = ` overrides="${json({ name: { html: link('target') } })}"`
+    const text = `${link('target')}${link('elsewhere')}<img src="/a/hero1.png"><doop-use component="ccard00001"${overrides}></doop-use>`
+    const start = frameWith('start', '')
+    unloadHtml(start)
+    const target = frameWith('target', '<p>There</p>')
+    const read = vi.fn(async (_ids: readonly string[]) => new Map([['start', text]]))
+    const { frames, stored } = await copyStored([start, target], read)
+    expect(read.mock.calls.flat(2)).toEqual(['start'])
+    expect(stored.get('start-copy')).toEqual({
+      html: text.replaceAll(/navigate:target(?=["\\])/g, 'navigate:target-copy'),
+      assets: new Set(['filed1', 'hero1']),
+    })
+    expect(stored.get('start-copy')!.html.match(/navigate:target-copy/g)).toHaveLength(2)
+    expect(stored.get('target-copy')!.html).toBe('<p>There</p>')
+    expect([start, ...frames].map(htmlLoaded)).toEqual([false, false, false])
+  })
+
+  it('are read again when they change while they are read', async () => {
+    const start = frameWith('start', '')
+    unloadHtml(start)
+    let reads = 0
+    const { stored } = await copyStored([start], async () => {
+      if (!reads++) start.updatedAt = 2
+      return new Map([['start', `<p>read ${reads}</p>`]])
+    })
+    expect(reads).toBe(2)
+    expect(stored.get('start-copy')!.html).toBe('<p>read 2</p>')
+  })
+})
+
+it('points the links of a copied component, and of its earlier revisions, at the copies', () => {
+  const {
+    id: _id,
+    history: _history,
+    ...version
+  } = {
+    ...card,
+    template: `<b>${link('target')}${link('elsewhere')}</b>`,
+    props: [{ name: 'label', type: 'text' as const, default: link('target') }],
+  }
+  const followed = componentLinksFollowing(
+    { ...card, ...version, history: [{ ...version, savedAt: 1, savedBy: 'Ada' }] },
+    ids,
+  )
+  for (const { template, props } of [followed, followed.history[0]!]) {
+    expect(template).toBe(`<b>${link('target-copy')}${link('elsewhere')}</b>`)
+    expect(props).toEqual([{ name: 'label', type: 'text', default: link('target-copy') }])
+  }
+  expect(componentLinksFollowing(card, ids).template).toBe(card.template)
 })
 
 it('leaves out of a Community copy which imported component anything is', async () => {

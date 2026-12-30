@@ -24,6 +24,7 @@ import { unloadContent } from '../canvasContent.ts'
 import { frameRow } from '../../db/contentRows.ts'
 import { db } from '../../db/index.ts'
 import * as t from '../../db/schema.ts'
+import { readActorFrameHtml } from '../../db/writes/actorFrameRows.ts'
 import { insertCopyRows } from '../../db/writes/canvasRow.ts'
 import type { FrameSaves } from '../../db/writes/frameQueue.ts'
 import { fileOutline } from '../../db/writes/frameOutline.ts'
@@ -51,6 +52,8 @@ export const actorBackend: CanvasBackend = {
   open: openActor,
   close: closeActor,
   readHtml: readActorPage,
+  readStored: async (canvasId, frameIds) =>
+    new Map((await readActorFrameHtml(canvasId, frameIds)).map((frame) => [frame.id, frame.html])),
   readFrameHtml: loadActorFrameOneHtml,
   readUnopened: (canvasId, frameIds) => (isActorOpen(canvasId) ? undefined : readUnopenedActor(canvasId, frameIds)),
   /* a stream outlives the server that began it: its actor keeps it */

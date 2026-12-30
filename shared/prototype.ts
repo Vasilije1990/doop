@@ -362,6 +362,15 @@ export function namesFrame(text: string, ids: { has(id: string): boolean }): boo
   return false
 }
 
+/** Remap every link `namesFrame` finds, those in a stored reference's props, overrides and slots among them.
+ *  Keep links to frames outside the copied set. */
+export function remapStoredTargets(text: string, ids: ReadonlyMap<string, string>): string {
+  return text.replace(A_TARGET, (link, target: string) => {
+    const next = ids.get(target)
+    return next ? link.slice(0, -target.length) + next : link
+  })
+}
+
 /** Does a component's own markup open one of these frames? An instance of it takes the link from
  *  there, and its reference does not spell it out. */
 export function opensFrame(
