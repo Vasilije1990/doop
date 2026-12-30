@@ -218,10 +218,11 @@
         "actors/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
         "server/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
       ],
-      "jsPlugins": ["./scripts/lint-import-boundaries.mjs"],
+      "jsPlugins": ["./scripts/lint-import-boundaries.mjs", "./scripts/lint-comments.mjs"],
       "rules": {
         "boundaries/layers": "error",
         "boundaries/server-areas": "error",
+        "comments/max-lines": "error",
         "import/no-cycle": "error"
       }
     },
