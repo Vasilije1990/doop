@@ -41,7 +41,7 @@ export const panels: Catalog['panels'] = {
   memoryRules: '规则',
   memoryDecisions: '决策',
   memoryIntroRules: '——每个 Agent 在设计前都会阅读的样式指南。',
-  memoryIntroDecisions: '——大家与 Agent 商定的内容，后续的 Agent 也会遵循。',
+  memoryIntroDecisions: '——记录大家与 Agent 商定的内容及原因。',
   memoryNew: '+ 新建',
   memoryRulesHint: '每个 Agent 在此画布设计前都会阅读的样式指南。',
   memorySaveFailed: '保存失败',

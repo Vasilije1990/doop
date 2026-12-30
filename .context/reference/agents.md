@@ -75,7 +75,8 @@ page: [INDEX.md](INDEX.md).
 - In Memory → Decisions, editors can turn off automatic saving for the whole canvas
   (`canvases.decision_capture_enabled`, on by default). This stops new entries from
   resolved agent comments and `save_decision` on both agent surfaces. Existing decisions and rules stay in
-  place. Editors can delete individual decisions; the comments they came from and the rules stay intact.
+  place. Decisions are a record for people: no agent reads them, agents follow the style guides. Editors can delete
+  individual decisions; the comments they came from and the rules stay intact.
   Decisions (`decisions`; `server/canvas/actions/memory.ts`) are never in memory: a join reads the newest 100 from
   Postgres (`persist.readDecisions`). What a room hears of them while a join reads, the join sends after
   `init` (`hearWhileReading` in `server/realtime/broadcast.ts`). A new decision is stored with its operation, a deletion

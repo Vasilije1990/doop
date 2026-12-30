@@ -41,7 +41,7 @@ export const panels: Catalog['panels'] = {
   memoryRules: 'Regras',
   memoryDecisions: 'Decisões',
   memoryIntroRules: '— guias de estilo que os agentes leem antes de criar.',
-  memoryIntroDecisions: '— o que as pessoas definiram com os agentes, para que os próximos também sigam.',
+  memoryIntroDecisions: '— um registro do que as pessoas definiram com os agentes, e por quê.',
   memoryNew: '+ Nova',
   memoryRulesHint: 'Guias de estilo que todo agente lê antes de criar aqui.',
   memorySaveFailed: 'falha ao salvar',

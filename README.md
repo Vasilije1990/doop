@@ -1024,7 +1024,7 @@ read-only / destructive / idempotent annotations; the server registers no MCP pr
 | `list_guidelines`        | List a canvas's style guides (brand rules, style recipes) with one-line summaries                                   |
 | `get_guidelines`         | Read one style guide in full — the rules every frame on the canvas must follow                                      |
 | `set_guidelines`         | Write or revise a style guide (versioned, with history)                                                             |
-| `save_decision`          | Record a design decision so later agents don't re-litigate it                                                       |
+| `save_decision`          | Record a design decision and its reason, for people to look up in Memory                                            |
 | **Assets & inspiration** |                                                                                                                     |
 | `search_images`          | Stock photo search (Pexels) — returns thumbnails the agent picks from                                               |
 | `search_icons`           | 200,000+ open-source icons (Iconify) as hotlinkable SVGs                                                            |
