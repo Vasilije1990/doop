@@ -54,6 +54,7 @@ export interface StreamHost<W extends StreamWriter = StreamWriter>
     piece: string,
     soFar: string,
     by: string,
+    base: string,
   ): { html: string; issues: ComponentIssue[]; adopted: ComponentDef[] }
 }
 
@@ -92,14 +93,15 @@ export function chunkWrite<W extends StreamWriter>(
   const starting = !!opts.start || !open
   const escaped = starting ? looksEscapedHtml(chunk) : open.escaped
   const piece = escaped ? decodeEscapedHtml(chunk) : chunk
-  const chunked = host.prepareChunk(piece, opts.start ? '' : prior, actor.name)
+  const base = starting ? prior : open.base
+  const chunked = host.prepareChunk(piece, opts.start ? '' : prior, actor.name, base)
   if (opts.refuseUnclosed) refuseUnclosedUses(chunked.issues.filter((issue) => issue.inOverride))
   const carried = [...(starting ? [] : open.issues), ...chunked.issues]
   const joined = opts.start ? chunked.html : prior + chunked.html
   /* a stream begun again over an open one keeps the renames that one still had to take */
   const renames = open?.renames ?? []
   const whole = opts.done
-    ? host.prepareWhole(frameId, joined, prior, actor.name, carried, { refuseUnclosed: opts.refuseUnclosed })
+    ? host.prepareWhole(frameId, joined, base, actor.name, carried, { refuseUnclosed: opts.refuseUnclosed })
     : undefined
   const html = whole
     ? whole.html
@@ -110,7 +112,7 @@ export function chunkWrite<W extends StreamWriter>(
     actor: starting ? actor : open.actor,
     escaped,
     lastActivity: now,
-    base: starting ? prior : open.base,
+    base,
     tail: ((starting ? '' : open.tail) + piece).slice(-STREAM_TAIL_CHARS),
     issues: whole ? [] : carried,
     renames,
