@@ -1,12 +1,19 @@
 import { setImmediate as nextTurn } from 'node:timers/promises'
+import { referenceCounts } from '../../../shared/componentCommands.ts'
 import type { ComponentDef } from '../../../shared/components.ts'
+import { componentClosure, usedComponentIds } from '../../../shared/frameCompose.ts'
 import { rendersFrom } from '../../../shared/frameLift.ts'
 import type { FrameMap } from '../../../shared/frameMap.ts'
-import { namesFrame, opensFrame, remapFrameTargets, remapStoredTargets } from '../../../shared/prototype.ts'
+import {
+  namesFrame,
+  opensFrame,
+  remapDefinitionTargets,
+  remapFrameTargets,
+  remapStoredTargets,
+} from '../../../shared/prototype.ts'
 import type { Frame, WireFrame } from '../../../shared/types.ts'
 import { extractAssetIds } from '../../assets/assets.ts'
 import { namesImport, withoutImportIdentity } from '../communityOrigins.ts'
-import { loadAssetRefs } from '../../db/frameHtmlRows.ts'
 import { assetsNamed } from '../../db/writes/frameRow.ts'
 import { jobOutput } from './frameChange/run.ts'
 import { frameMeta, htmlLoaded, loadedHtmlLength, setHtml, unloadHtml } from './frameHtml.ts'
@@ -56,9 +63,9 @@ export interface CopySources {
   small: boolean
   /** without their HTML */
   frames: readonly Frame[]
-  /** of each frame, its HTML, or its references when they say all it shows (`map` is theirs), or for one
-   *  out of memory its text as stored, with the `assets` filed for it */
-  texts: readonly { text: string; map?: FrameMap; assets?: ReadonlySet<string> }[]
+  /** of each frame, its HTML, or its references when they say all it shows, or for one out of memory its
+   *  text as `stored`. `defs`: the components it takes from, which may be more than it uses when `stored` */
+  texts: readonly { text: string; defs?: readonly ComponentDef[]; stored?: boolean }[]
 }
 
 type ReadStored = (frameIds: readonly string[]) => Promise<ReadonlyMap<string, string>>
@@ -96,19 +103,18 @@ export async function copySources(
     const references = referencesOf(frames)
     return frames.filter((frame) => !references(frame))
   }
-  const stored = new Map<string, { text: string; assets: ReadonlySet<string>; updatedAt: number }>()
+  const stored = new Map<string, { text: string; updatedAt: number }>()
   const unread = () =>
     select().filter((frame) => !htmlLoaded(frame) && stored.get(frame.id)?.updatedAt !== frame.updatedAt)
   let written: WrittenFrames | undefined
   do {
     if (readStored) {
       const versions = unread().map(({ id, updatedAt }) => ({ id, updatedAt }))
-      const ids = versions.map(({ id }) => id)
-      const [texts, assets] = await Promise.all([readStored(ids), loadAssetRefs(ids)])
+      const texts = await readStored(versions.map(({ id }) => id))
       for (const { id, updatedAt } of versions) {
         const text = texts.get(id)
         if (text === undefined) console.error('[store] copied frame has no stored html', id)
-        stored.set(id, { text: text ?? '', assets: assets.get(id) ?? new Set(), updatedAt })
+        stored.set(id, { text: text ?? '', updatedAt })
       }
     }
     written = await writtenFrames(canvasId, toWrite, undefined, written)
@@ -116,13 +122,19 @@ export async function copySources(
   const frames = select()
   const small = isSmallCopy(frames)
   const references = small ? () => undefined : referencesOf(frames)
+  const components = [...definitions()]
   const texts = frames.map((frame) => {
-    const filed = htmlLoaded(frame) ? undefined : stored.get(frame.id)
-    if (filed) return filed
+    const read = htmlLoaded(frame) ? undefined : stored.get(frame.id)
+    if (read) return { text: read.text, defs: components, stored: true }
     const map = references(frame)
-    return { text: map ? map.source : written.whole(frame).html, map }
+    return map ? { text: map.source, defs: map.defs } : { text: written.whole(frame).html }
   })
   return { canvasId, small, frames: frames.map((frame) => frameMeta(frame) as Frame), texts }
+}
+
+/** The components a frame's stored text takes from, the ones they are built from included. */
+function componentsIn(text: string, defs: readonly ComponentDef[]): ComponentDef[] {
+  return componentClosure([...referenceCounts(text, defs).keys(), ...usedComponentIds(text)], defs)
 }
 
 /** Does an instance show a link to one of these frames that `remapFrameTargets` would not find in the
@@ -154,20 +166,24 @@ export async function copyFrames(
   const stored = new Map<string, StoredCopy>()
   let chars = 0
   for (const [at, source] of sources.entries()) {
-    const { text, map, assets } = texts[at]!
+    const { text, defs, stored: asStored } = texts[at]!
     chars += text.length
     if (chars > MAX_PARSE_HERE) {
       await nextTurn()
       chars = text.length
     }
     const shared = withoutImports ? await withoutImportsOf(canvasId, text) : text
-    const html = assets ? remapStoredTargets(shared, ids) : remapFrameTargets(shared, ids)
+    const html = asStored ? remapStoredTargets(shared, ids) : remapFrameTargets(shared, ids)
     const frame: Frame = { ...source, ...fields(source) }
     if (small) setHtml(frame, html)
     else {
       unloadHtml(frame)
-      const shown = map ? assetsNamed(canvasId, map) : extractAssetIds(html)
-      stored.set(frame.id, { html, assets: assets ? new Set([...assets, ...shown]) : shown })
+      stored.set(frame.id, {
+        html,
+        assets: defs
+          ? assetsNamed(canvasId, { source: text, defs: asStored ? componentsIn(text, defs) : defs })
+          : extractAssetIds(html),
+      })
     }
     frames.push(frame)
   }
@@ -183,18 +199,9 @@ async function withoutImportsOf(canvasId: string, html: string): Promise<string>
 /** A copied canvas's component, its earlier revisions included, with its links between copied frames
  *  following: a frame stored as references takes them from here. */
 export function componentLinksFollowing(def: ComponentDef, ids: ReadonlyMap<string, string>): ComponentDef {
-  return { ...versionLinks(def, ids), history: def.history.map((version) => versionLinks(version, ids)) }
-}
-
-function versionLinks<Version extends Pick<ComponentDef, 'template' | 'props'>>(
-  version: Version,
-  ids: ReadonlyMap<string, string>,
-): Version {
-  if (!opensFrame(version, ids)) return version
   return {
-    ...version,
-    template: remapStoredTargets(version.template, ids),
-    props: JSON.parse(remapStoredTargets(JSON.stringify(version.props), ids)) as Version['props'],
+    ...remapDefinitionTargets(def, ids),
+    history: def.history.map((version) => remapDefinitionTargets(version, ids)),
   }
 }
 

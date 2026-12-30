@@ -11,10 +11,6 @@ import type { Frame } from '../shared/types.ts'
    references: nothing writes them out on this thread, and memory does not hold them. */
 
 vi.mock('../server/db/index.ts', () => ({ db: {} }))
-vi.mock('../server/db/frameHtmlRows.ts', () => ({
-  loadAssetRefs: async () => new Map([['start', new Set(['filed1'])]]),
-  loadFrameHtml: async () => new Map(),
-}))
 const { answeredCopies, componentLinksFollowing, componentsWithoutImports, copyFrames, copySources } =
   await import('../server/canvas/frames/frameCopies.ts')
 const { htmlLoaded, setHtml, unloadHtml } = await import('../server/canvas/frames/frameHtml.ts')
@@ -161,33 +157,48 @@ it('copies the frames as they were when the copy began', async () => {
 
 describe('frames out of memory', () => {
   const json = (value: unknown) => JSON.stringify(value).replaceAll('"', '&quot;')
-  const copyStored = async (frames: Frame[], readStored: (ids: readonly string[]) => Promise<Map<string, string>>) => {
+  const copyStored = async (
+    frames: Frame[],
+    readStored: (ids: readonly string[]) => Promise<Map<string, string>>,
+    defs = [card],
+  ) => {
     const sources = await copySources(
       'canvas',
       () => frames,
       () => true,
-      () => [card],
+      () => defs,
       readStored,
     )
     return copyFrames(sources, { ids, fields: ({ id }) => ({ id: ids.get(id)! }) })
   }
 
-  it('are copied as stored, their links and assets following, and stay out of memory', async () => {
+  it('are copied as stored, their links following, and stay out of memory', async () => {
     const overrides = ` overrides="${json({ name: { html: link('target') } })}"`
-    const text = `${link('target')}${link('elsewhere')}<img src="/a/hero1.png"><doop-use component="ccard00001"${overrides}></doop-use>`
+    const plain = '<p>navigate:target</p><a href="https://x.test/?q=overlay:target">x</a>'
+    const text = `${link('target')}${link('elsewhere')}${plain}<doop-use component="ccard00001"${overrides}></doop-use>`
     const start = frameWith('start', '')
     unloadHtml(start)
     const target = frameWith('target', '<p>There</p>')
     const read = vi.fn(async (_ids: readonly string[]) => new Map([['start', text]]))
     const { frames, stored } = await copyStored([start, target], read)
     expect(read.mock.calls.flat(2)).toEqual(['start'])
-    expect(stored.get('start-copy')).toEqual({
-      html: text.replaceAll(/navigate:target(?=["\\])/g, 'navigate:target-copy'),
-      assets: new Set(['filed1', 'hero1']),
-    })
-    expect(stored.get('start-copy')!.html.match(/navigate:target-copy/g)).toHaveLength(2)
+    const html = stored.get('start-copy')!.html
+    expect(html.match(/navigate:target-copy/g)).toHaveLength(2)
+    expect(html.replaceAll('navigate:target-copy', 'navigate:target')).toBe(text)
+    expect(html).toContain(plain)
     expect(stored.get('target-copy')!.html).toBe('<p>There</p>')
     expect([start, ...frames].map(htmlLoaded)).toEqual([false, false, false])
+  })
+
+  it('file the images their components show, nested ones included', async () => {
+    const photo = { ...card, id: 'cphoto0001', name: 'Photo', template: '<img src="/a/inner1.png">' }
+    const outer = { ...card, template: '<b><img src="/a/outer1.png"><doop-use component="cphoto0001"></doop-use></b>' }
+    const unused = { ...card, id: 'cother0001', name: 'Other', template: '<img src="/a/other1.png">' }
+    const start = frameWith('start', '')
+    unloadHtml(start)
+    const text = '<img src="/a/hero1.png"><doop-use component="ccard00001"></doop-use>'
+    const { stored } = await copyStored([start], async () => new Map([['start', text]]), [outer, photo, unused])
+    expect([...stored.get('start-copy')!.assets].sort()).toEqual(['hero1', 'inner1', 'outer1'])
   })
 
   it('are read again when they change while they are read', async () => {

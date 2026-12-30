@@ -109,9 +109,9 @@ page: [INDEX.md](INDEX.md).
   written out when its references do not say all it shows, or when it shows a link to a copied frame that is written in
   a component's markup, a prop, an override or a slot (`linksThroughInstances`, the actor's `copiedHtml` rule).
   A copied canvas reads no frame into memory: a frame that is there is copied as above, and any other from its stored
-  text (`readStored` of its backend), read again if the frame changes meanwhile. Its links are remapped wherever the
-  text has them (`remapStoredTargets`) and in the copied components and their revisions (`componentLinksFollowing`),
-  and its assets are the ones filed for the source frame and the ones its text names. A Community copy has the import
+  text (`readStored` of its backend), read again if the frame changes meanwhile. Links are remapped in that text, in
+  what its instances keep of their own (`remapStoredTargets`), and in the copied components and their revisions
+  (`componentLinksFollowing`). A Community copy has the import
   identity taken out of large frames on a worker (`withoutImports`). The rows go in statements of at most
   `readBatchChars`. The answer and `frame:created` then carry the frames' fields without HTML:
   the browser reads the page when it shows it, and a connection that joined without `pagesOnDemand` is sent each frame

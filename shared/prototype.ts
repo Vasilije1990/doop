@@ -362,15 +362,6 @@ export function namesFrame(text: string, ids: { has(id: string): boolean }): boo
   return false
 }
 
-/** Remap every link `namesFrame` finds, those in a stored reference's props, overrides and slots among them.
- *  Keep links to frames outside the copied set. */
-export function remapStoredTargets(text: string, ids: ReadonlyMap<string, string>): string {
-  return text.replace(A_TARGET, (link, target: string) => {
-    const next = ids.get(target)
-    return next ? link.slice(0, -target.length) + next : link
-  })
-}
-
 /** Does a component's own markup open one of these frames? An instance of it takes the link from
  *  there, and its reference does not spell it out. */
 export function opensFrame(
@@ -378,6 +369,38 @@ export function opensFrame(
   ids: { has(id: string): boolean },
 ): boolean {
   return namesFrame(template, ids) || namesFrame(JSON.stringify(props), ids)
+}
+
+/* where an instance keeps links of its own, in its props, overrides and slots: its reference's attributes, or
+   the ones its root is marked with once it is written out */
+const INSTANCE_LINKS = new RegExp(
+  `<doop-use\\b(?:"[^"]*"|'[^']*'|[^>"'])*>|\\s(?:${DOOP_ATTR.props}|${DOOP_ATTR.overrides})\\s*=\\s*(?:"[^"]*"|'[^']*')`,
+  'gi',
+)
+
+/** `remapFrameTargets` for HTML as it is stored: the links its instances keep follow too. */
+export function remapStoredTargets(html: string, ids: ReadonlyMap<string, string>): string {
+  return remapFrameTargets(html, ids).replace(INSTANCE_LINKS, (kept) => remapNamed(kept, ids))
+}
+
+/** A component's markup and props with its links to these frames following. */
+export function remapDefinitionTargets<Def extends { template: string; props: readonly unknown[] }>(
+  def: Def,
+  ids: ReadonlyMap<string, string>,
+): Def {
+  if (!opensFrame(def, ids)) return def
+  return {
+    ...def,
+    template: remapStoredTargets(def.template, ids),
+    props: JSON.parse(remapNamed(JSON.stringify(def.props), ids)) as Def['props'],
+  }
+}
+
+function remapNamed(text: string, ids: ReadonlyMap<string, string>): string {
+  return text.replace(A_TARGET, (link, target: string) => {
+    const next = ids.get(target)
+    return next ? link.slice(0, -target.length) + next : link
+  })
 }
 
 /* ---- reading interactions out of HTML without a DOM (server, MCP) ---- */
