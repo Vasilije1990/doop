@@ -565,6 +565,7 @@ export const tasks = pgTable(
   ],
 )
 
+/** Read by nothing: the replies people left on agent tasks, kept until someone decides to drop them. */
 export const feedback = pgTable(
   'feedback',
   {
@@ -906,11 +907,13 @@ export const decisions = pgTable(
     fromName: text('from_name').notNull(),
     agentName: text('agent_name'),
     at: bigint('at', { mode: 'number' }).notNull(),
+    /** Read by nothing, like the suggestions it dates from (`memoryProposals`). */
     distilledAt: bigint('distilled_at', { mode: 'number' }),
   },
   (t) => [index('decisions_canvas_idx').on(t.canvasId)],
 )
 
+/** Read by nothing: the rules once suggested from decisions, kept until someone decides to drop them. */
 export const memoryProposals = pgTable(
   'memory_proposals',
   {
