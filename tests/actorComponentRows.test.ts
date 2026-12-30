@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { blankComponent } from '../shared/framePipeline.ts'
 import type { ComponentDef } from '../shared/components.ts'
+import type { Canvas } from '../shared/types.ts'
 
 /* The rows an actor canvas's components have in Postgres (server/canvas/actor/actorComponentRows.ts): how they follow
    the actor, and a workspace's list of its libraries, which is read from them. Real rows, and actors that are
@@ -37,6 +38,7 @@ const { store } = await import('../server/canvas/store.ts')
 const { fillActorComponentRows } = await import('../server/canvas/actor/actorComponentRows.ts')
 const { librariesOfWorkspace } = await import('../server/canvas/components/workspaceLibraries.ts')
 const { componentRow } = await import('../server/db/contentRows.ts')
+const { insertCopiedComponents } = await import('../server/db/writes/componentRows.ts')
 
 const component = (id: string, more: Partial<ComponentDef> = {}): ComponentDef => ({
   ...blankComponent(() => id, { name: id, by: 'Ada', now: 1 }),
@@ -203,4 +205,17 @@ it('counts nobody outside a private folder as behind, and hides its library from
 
   expect(await listed()).toMatchObject([{ id: 'kit', usedBy: 2, behind: 1 }])
   expect(await librariesOfWorkspace('team', 'stranger')).toEqual([])
+})
+
+it('files more components than one statement can take, since deleted ones stay and have no limit', async () => {
+  await kit()
+  const many = Array.from({ length: 3000 }, (_, n) => component(`c${n}`, deleted))
+  await db.insert(t.canvases).values([canvas('landing'), canvas('copy', { frameStore: null })])
+  actors.held.set('landing', many)
+  expect(await fillActorComponentRows()).toEqual({ filled: 2, failed: 0 })
+  expect(await db.$count(t.components, eq(t.components.canvasId, 'landing'))).toBe(3000)
+
+  /* and the copy of a canvas kept in Postgres */
+  await db.transaction((tx) => insertCopiedComponents(tx, { id: 'copy', components: many } as Canvas))
+  expect(await db.$count(t.components, eq(t.components.canvasId, 'copy'))).toBe(3000)
 })

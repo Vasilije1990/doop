@@ -4,6 +4,7 @@ import type { Canvas } from '../../../shared/types.ts'
 import { actorComponentRow, componentRow, revisionRows } from '../contentRows.ts'
 import { db, type Db } from '../index.ts'
 import * as t from '../schema.ts'
+import { chunksOf } from '../../lib/chunks.ts'
 import { queueComponentWrite } from './componentQueue.ts'
 
 /* Definitions the database holds as they stand: what a canvas's read found, and every one whose
@@ -24,6 +25,8 @@ const revisionsFiled = new Map<string, number>()
 
 /** most revision rows in one insert: nine parameters each, well under the protocol's 65,535 */
 const REVISION_INSERT_BATCH = 500
+/** Deleted components stay as rows and have no limit: all of them may not fit one statement's parameters. */
+const COMPONENT_INSERT_BATCH = 500
 
 const componentKey = (canvasId: string, id: string) => `${canvasId}\0${id}`
 
@@ -147,17 +150,18 @@ export async function insertActorComponents(
   canvasId: string,
   defs: readonly ComponentDef[] = [],
 ): Promise<void> {
-  if (!defs.length) return
-  await tx
-    .insert(t.components)
-    .values(defs.map((def) => actorComponentRow(canvasId, def)))
-    .onConflictDoNothing()
+  for (const batch of chunksOf(defs, COMPONENT_INSERT_BATCH))
+    await tx
+      .insert(t.components)
+      .values(batch.map((def) => actorComponentRow(canvasId, def)))
+      .onConflictDoNothing()
 }
 
 /** A copied canvas's components and their revisions, in the transaction that makes the copy. */
 export async function insertCopiedComponents(tx: Pick<Db, 'insert'>, { id, components }: Canvas): Promise<void> {
   if (!components?.length) return
-  await tx.insert(t.components).values(components.map((def) => componentRow(id, def)))
+  for (const batch of chunksOf(components, COMPONENT_INSERT_BATCH))
+    await tx.insert(t.components).values(batch.map((def) => componentRow(id, def)))
   const revisions = components.flatMap((def) => revisionRows(id, def.id, def.history))
   for (let at = 0; at < revisions.length; at += REVISION_INSERT_BATCH) {
     await tx
