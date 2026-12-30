@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { QueryClientProvider } from '@tanstack/react-query'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -19,6 +20,7 @@ vi.mock('../src/lib/api', () => {
 import { FolderNameModal, FolderShareModal, MoveToFolderModal } from '../src/components/FolderModals'
 import { alertText, button, click, pick, type } from './support/dialogs'
 import { withQueries } from './support/queries'
+import { createQueryClient } from '../src/lib/queries'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const FOLDERS = 'GET /api/workspaces/:id/folders'
@@ -134,6 +136,28 @@ it('says that who sees a folder could not be loaded', async () => {
   refused.add('GET /api/workspaces/:id/groups')
   await render(share('owner'))
   expect(alertText()).toContain('Could not load who sees this folder.')
+})
+
+it('says nothing of groups that failed to load elsewhere on a subfolder, which does not list them', async () => {
+  const client = createQueryClient()
+  const show = (dialog: ReactNode) =>
+    act(async () => root.render(<QueryClientProvider client={client}>{dialog}</QueryClientProvider>))
+  refused.add('GET /api/workspaces/:id/groups')
+  await show(share('owner'))
+  expect(alertText()).toContain('Could not load who sees this folder.')
+  const inside = { ...folder, id: 'f2', name: 'Icons', parentId: 'f1' }
+  await show(
+    <FolderShareModal
+      key="f2"
+      workspace={workspace('owner')}
+      folder={inside}
+      parent={folder}
+      onClose={onClose}
+      onChanged={done}
+    />,
+  )
+  expect(text()).toContain('Share “Icons”')
+  expect(alertText()).toBeUndefined()
 })
 
 it('asks for people and groups only for an admin, who can add them', async () => {

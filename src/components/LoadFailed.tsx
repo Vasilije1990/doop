@@ -9,11 +9,12 @@ export function LoadFailed({
   fallback,
   className,
 }: {
-  queries: readonly Pick<UseQueryResult, 'error' | 'refetch'>[]
+  queries: readonly Pick<UseQueryResult, 'error' | 'isEnabled' | 'refetch'>[]
   fallback: string
   className?: string
 }) {
-  const failed = queries.filter((query) => query.error)
+  /* one that is switched off here can hold an error from another screen */
+  const failed = queries.filter((query) => query.isEnabled && query.error)
   if (!failed[0]) return null
   return (
     <ErrorFallback retry={() => failed.forEach((query) => void query.refetch())} className={className}>

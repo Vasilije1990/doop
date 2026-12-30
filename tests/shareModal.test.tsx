@@ -130,6 +130,18 @@ it('keeps the address and says why when an invite is refused', async () => {
   expect(onChange).not.toHaveBeenCalled()
 })
 
+it('still says that a change failed when the link was copied meanwhile', async () => {
+  let fail: (error: Error) => void = () => {}
+  mocks.removeMember.mockReturnValue(new Promise((_, reject) => (fail = reject)))
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } })
+  await render()
+  await click('Remove grace')
+  await click('Copy link')
+  expect(button('Remove grace').disabled).toBe(true)
+  await act(async () => fail(new Error('offline')))
+  expect(text()).toContain('removal failed')
+})
+
 it('closes when a person leaves, whose canvas it may no longer be to read', async () => {
   mocks.me = 'grace'
   mocks.removeMember.mockImplementation(async () => void refused.add(MEMBERS))

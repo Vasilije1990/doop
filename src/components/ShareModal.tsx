@@ -193,7 +193,6 @@ export function ShareModal({
     })
 
   async function copy() {
-    change.reset()
     setCopyFailed(false)
     try {
       await navigator.clipboard.writeText(`${location.origin}/c/${canvas.id}`)
