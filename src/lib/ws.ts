@@ -20,7 +20,7 @@ import {
   startActorReads,
   stopActorReads,
 } from './actorReads'
-import { isSaving, lastSavedHere } from './localEdits'
+import { lastSavedHere } from './localEdits'
 import { useStore } from './store'
 import { noteTheirSave } from './theirSaves'
 
@@ -361,9 +361,8 @@ function renderRevOf(def: { rev: number; renderRev?: number }): number {
 export function upsertRoomFrame(frame: WireFrame, clientId?: string) {
   if (views && frame.html === undefined) return views.roomFrame(frame, clientId)
   const s = useStore.getState()
-  /* the other tabs of a browser share its client id */
-  const isOwn =
-    clientId === getIdentity().clientId && (isSaving(frame.id) || lastSavedHere(frame.id) === frame.updatedAt)
+  /* the other tabs of a browser share its client id: only the version a save here was answered with is this one's */
+  const isOwn = clientId === getIdentity().clientId && lastSavedHere(frame.id) === frame.updatedAt
   if (!actorReadsActive(s.canvas?.id)) return s.upsertFrame(frame, { theirs: !isOwn })
   if (frame.html === undefined) return s.upsertFrameMeta(frame)
   s.upsertFrame(frame, { theirs: !isOwn })

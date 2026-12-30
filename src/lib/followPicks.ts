@@ -4,7 +4,7 @@ import { find, readDocument, standaloneSelector } from './layers'
 
 const MARKS = new Set<string>(Object.values(DOOP_ATTR))
 
-/** What an element goes by in every version of its document: the id Doop gave it, the one its author did, and for a
+/** What an element goes by in every version of its document, the surest first: the id Doop gave it, its author's, and for a
  *  part of a component's instance what an override is pinned to: that instance and the part's key. */
 function namesOf(el: Element): string[] {
   const names = [DOOP_ATTR.id, 'id']
@@ -18,10 +18,12 @@ function namesOf(el: Element): string[] {
   return names
 }
 
+const NAMED = `[id],[${DOOP_ATTR.id}],[${DOOP_ATTR.part}]`
+
 /** The elements of a document by name, null for a name that several have. */
 function namedIn(doc: Document): Map<string, Element | null> {
   const named = new Map<string, Element | null>()
-  for (const el of doc.querySelectorAll(`[id],[${DOOP_ATTR.id}],[${DOOP_ATTR.part}]`))
+  for (const el of doc.querySelectorAll(NAMED))
     for (const name of namesOf(el)) named.set(name, named.has(name) ? null : el)
   return named
 }
@@ -33,7 +35,7 @@ const isName = (selector: string) => /^[#[]/.test(selector) && !selector.include
  * of which nobody can say where they are now. A pick is a path, which counts elements: in another document it may lead
  * to another layer. So only ids tell which layer is which: its own, or that of the nearest layer around it (else the
  * body), as long as that holds what it did. What is in a layer with an id of its own may change, as a component's
- * instances do, and so may Doop's marks.
+ * instances do, and so may Doop's marks; an id that is gone took its layer with it.
  *
  * `unsaved`: the frame has a change made here that `after` may lack.
  */
@@ -41,18 +43,31 @@ export function followPicks(before: string, after: string, picked: readonly stri
   const was = readDocument(before)
   const now = readDocument(after)
   const [old, current] = [namedIn(was), namedIn(now)]
-  const sharedName = (el: Element) => namesOf(el).find((name) => old.get(name) && current.get(name))
+  const surestName = (el: Element) => namesOf(el).find((name) => old.get(name))
+  const names = new Map<Element, string>()
+  const places = new Map<Element, Element>()
+  for (const el of was.querySelectorAll(NAMED)) {
+    const name = surestName(el)
+    if (!name) continue
+    names.set(el, name)
+    const there = current.get(name)
+    /* its author's id can have moved to a layer that Doop's own says is another */
+    if (!there || old.get(surestName(there)!) !== el) continue
+    names.set(there, name)
+    places.set(el, there)
+  }
 
   function contentOf(root: Element): Element {
     const copy = root.cloneNode(true) as Element
     for (const attribute of copy.getAttributeNames()) copy.removeAttribute(attribute)
-    for (const el of copy.querySelectorAll('*')) {
-      const name = sharedName(el)
+    const originals = root.querySelectorAll('*')
+    copy.querySelectorAll('*').forEach((el, i) => {
+      const name = names.get(originals[i]!)
       for (const attribute of el.getAttributeNames()) if (name || MARKS.has(attribute)) el.removeAttribute(attribute)
-      if (!name) continue
+      if (!name) return
       el.replaceChildren()
       el.id = name
-    }
+    })
     return copy
   }
   const unchanged = new Map<Element, boolean>()
@@ -71,14 +86,14 @@ export function followPicks(before: string, after: string, picked: readonly stri
     if (!el) return holdsTheSame(was.body, now.body) ? selector : []
     const steps: number[] = []
     let around = el
-    while (around !== was.body && !sharedName(around)) {
+    while (around !== was.body && !names.has(around)) {
       const parent = around.parentElement
       if (!parent) return []
       steps.unshift([...parent.children].indexOf(around))
       around = parent
     }
-    const there = around === was.body ? now.body : current.get(sharedName(around)!)!
-    if (around !== el && !holdsTheSame(around, there)) return []
+    const there = around === was.body ? now.body : places.get(around)
+    if (!there || (around !== el && !holdsTheSame(around, there))) return []
     const layer = steps.reduce((at, step) => at.children[step]!, there)
     const path = elementPath(layer)
     /* an author's id that a copy has too leads to the first of them */

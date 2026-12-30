@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Frame, WireCanvas } from '../shared/types'
 import { followPicks } from '../src/lib/followPicks'
-import { noteLocalHtml, resetLocalEdits } from '../src/lib/localEdits'
+import { getIdentity } from '../src/lib/identity'
+import { beginLocalEdit, noteLocalHtml, resetLocalEdits } from '../src/lib/localEdits'
 import { pickedSelectors, useStore } from '../src/lib/store'
+import { upsertRoomFrame } from '../src/lib/ws'
 
 /* What stays picked in a frame that somebody else has changed (src/lib/followPicks.ts), and that every way their
    version comes in asks it (src/lib/store.ts). */
@@ -70,6 +72,26 @@ describe('a layer with an id', () => {
   it('is not taken for a copy that has the id its author gave it', () => {
     const headline = '<p id="title" data-doop-id="abc123">Headline</p>'
     expect(after(headline, `<p id="title">Copy</p>${headline}`, '#title')).toBeNull()
+  })
+
+  it.each([
+    ['another one has', 'data-doop-id="bbbbbb"'],
+    ['none has', ''],
+    ['another one has with the same id of its author', 'id="title" data-doop-id="bbbbbb"'],
+  ])('is not taken for what looks the same in its place, which %s', (_whose, id) => {
+    const layer = (id: string) => `<p ${id}>Item</p><p>Price 10</p>`
+    const mine = id.includes('title') ? 'id="title" data-doop-id="aaaaaa"' : 'data-doop-id="aaaaaa"'
+    const selector = id.includes('title') ? '#title' : p(1)
+    expect(after(layer(mine), layer(id), selector)).toBeNull()
+    /* nor does what stands beside it say where it is */
+    expect(after(layer(mine), layer(id), p(2))).toBeNull()
+  })
+
+  it('is not taken for another whose own id is known, when its author’s id has moved there', () => {
+    const [one, two] = ['<p id="title">One</p>', '<p data-doop-id="bbbbbb">Two</p>']
+    const now = '<p>One</p><p id="title" data-doop-id="bbbbbb">Two</p>'
+    expect(after(one + two, now, '#title')).toBeNull()
+    expect(after(one + two, now, p(2))).toBe('#title')
   })
 
   it('is followed when it trades places with one that looks the same', () => {
@@ -168,6 +190,14 @@ describe('the selection when somebody else’s version of its frame comes in', (
     pick(p(2))
     arrive(THEIRS)
     expect(selection()).toEqual({ frames: [], layers: [] })
+  })
+
+  it('names the same layer when another tab of this browser has changed the frame while this one saves', () => {
+    pick(p(1))
+    const answered = beginLocalEdit('f1')
+    upsertRoomFrame(frame(THEIRS, 2), getIdentity().clientId)
+    answered(3)
+    expect(selection()).toEqual({ frames: ['f1'], layers: [p(2)] })
   })
 
   it('keeps those of several layers that are known', () => {
