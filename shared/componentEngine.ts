@@ -13,7 +13,7 @@ export {
 export { forgetKeptTemplates, parseTemplateRoot, partsOf, partsOfShared, slotsOf } from './componentEngine/templates.ts'
 export { templateValueOf } from './componentEngine/overrides.ts'
 export { normalizedAssignments, nestedPartRefusal, stateFromUseAttrs } from './componentEngine/useAttrs.ts'
-export { escapeAttr, useMarkup, slotFill } from './componentEngine/useMarkup.ts'
+export { escapeAttr, instanceMarkup, slotFill } from './componentEngine/instanceMarkup.ts'
 export {
   matchesUseRanges,
   unclosedUses,
