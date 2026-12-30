@@ -34,7 +34,7 @@ export function directText(el: Element): string {
 }
 
 /* parse5 serializes a template from its separate content fragment. Slot edits must target that same fragment. */
-export function childContainer(el: Element | Tree.Template) {
+export function childContainer(el: Element | Tree.Template): ParentNode {
   return el.tagName === 'template' && 'content' in el ? el.content : el
 }
 
