@@ -46,7 +46,7 @@ export function Skills({ workspaceId }: { workspaceId?: string }) {
   }, [])
 
   const addButton = (
-    <Button size="sm" disabled={query.isPending || full} onClick={() => setEditing('new')}>
+    <Button size="sm" disabled={!skills || full} onClick={() => setEditing('new')}>
       <PlusIcon /> {t('skills.add')}
     </Button>
   )
@@ -106,7 +106,7 @@ export function Skills({ workspaceId }: { workspaceId?: string }) {
         </CardRow>
       ))}
 
-      {editing && !query.isPending && (
+      {editing && skills && (
         <SkillForm
           skill={editing === 'new' ? undefined : editing}
           workspaceId={workspaceId}

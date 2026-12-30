@@ -22,7 +22,12 @@ export const routeQuery = <Key extends ReadKey>(key: Key, ...input: CallArgs<Key
 
 /** The app has one, for as long as the page is open (src/main.tsx). */
 export function createQueryClient(): QueryClient {
-  const readAgain = () => client.invalidateQueries()
+  const readAgain = async () => {
+    /* A first load still on its way may have read the list before the write, and invalidateQueries would wait for
+       that one instead of asking again. */
+    await client.cancelQueries({ predicate: ({ state }) => state.data === undefined })
+    await client.invalidateQueries()
+  }
   const client = new QueryClient({
     /* Every write reads again what is on screen, and is pending until that is in: no screen says which lists its write
        changes, or changes them by hand. A failed one too, since part of it may have landed. */
