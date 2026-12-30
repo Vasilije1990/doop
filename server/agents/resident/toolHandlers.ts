@@ -232,12 +232,7 @@ export async function runResidentTool(
             matches.push(index)
             cursor = index + Math.max(needle.length, 1)
           }
-          if (matches.length === 0) {
-            /* the search worked and found nothing: the model reads it as an
-               error and looks elsewhere, but it is not a failure to report */
-            runState.signals?.searchMisses.add(block.id)
-            return fail(`query not found in frame HTML: ${query}`)
-          }
+          if (matches.length === 0) return fail(`query not found in frame HTML: ${query}`)
           const perMatch = Math.max(1000, Math.floor(limit / matches.length))
           const snippets = matches.map((index, match) => {
             const start = Math.max(0, index - Math.floor(perMatch / 2))
