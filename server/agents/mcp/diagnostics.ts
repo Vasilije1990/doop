@@ -1,11 +1,24 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import type { Request, Response } from 'express'
 import type { JSONRPCMessage, RequestId } from '@modelcontextprotocol/sdk/types.js'
 import { recordOf } from '../../../shared/isRecord.ts'
 import { store } from '../../canvas/store.ts'
+import { InputError } from '../../http/inputError.ts'
 import { RetryLaterError } from '../../lib/retryLater.ts'
 import { isExpectedRefusal, reportError } from '../../ops/errorReports.ts'
 import { TOOL_SHAPES } from '../agentToolShapes.ts'
+
+/* A handler may catch an exception to give the agent a useful reply. Concurrent calls
+   in one batch need separate reporters, and the cause must never travel on the reply. */
+const caught = new AsyncLocalStorage<(cause: unknown) => void>()
+
+export function reportCaughtToolError(cause: unknown) {
+  const report = caught.getStore()
+  if (!report) return false
+  report(cause)
+  return true
+}
 
 export interface McpCall {
   tool: string
@@ -110,6 +123,13 @@ function start(req: Request, res: Response) {
     failure('mcp.request', error, target(), status >= 400 ? status : undefined)
   }
 
+  function exception(call: McpCall, error: unknown, executing: boolean) {
+    if (call.reported || error instanceof InputError || error instanceof RetryLaterError || isExpectedRefusal(error))
+      return
+    call.reported = true
+    failure(executing ? 'mcp.tool' : 'mcp.load', error, call)
+  }
+
   res.locals.reportRouteError = requestFailed
   res.once('finish', () => {
     if (requestReported || res.statusCode < 400) return
@@ -142,10 +162,9 @@ function start(req: Request, res: Response) {
       calls.set(id, call)
       return call
     },
-    exception(call: McpCall, error: unknown, executing: boolean) {
-      if (error instanceof RetryLaterError || isExpectedRefusal(error)) return
-      call.reported = true
-      failure(executing ? 'mcp.tool' : 'mcp.load', error, call)
+    exception,
+    run<T>(call: McpCall, handler: () => T) {
+      return caught.run((error) => exception(call, error, true), handler)
     },
     reply(message: JSONRPCMessage) {
       if (!('id' in message) || message.id == null) return

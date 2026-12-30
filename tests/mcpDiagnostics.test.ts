@@ -6,11 +6,13 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import * as keys from '../server/accounts/agentKeys.ts'
 import * as auth from '../server/accounts/auth.ts'
 import * as oauth from '../server/accounts/mcpOAuth.ts'
+import * as imageGen from '../server/agents/imageGen.ts'
 import { createApp, mountFallbacks } from '../server/app.ts'
 import { store } from '../server/canvas/store.ts'
 import { RetryLaterError } from '../server/lib/retryLater.ts'
 import * as analytics from '../server/ops/analytics.ts'
-import type { Frame } from '../shared/types.ts'
+import * as access from '../server/workspaces/access.ts'
+import type { Canvas, Frame } from '../shared/types.ts'
 
 let url: string
 const edit = {
@@ -138,6 +140,55 @@ it('distinguishes a handler exception from a failure to load its target', async 
     ],
   })
   expect(console.warn).not.toHaveBeenCalled()
+})
+
+function imageCall(canvasId: string, prompt: string) {
+  return {
+    jsonrpc: '2.0',
+    id: canvasId,
+    method: 'tools/call',
+    params: { name: 'generate_image', arguments: { canvas_id: canvasId, prompt, agent_name: 'Test' } },
+  }
+}
+
+function allowImageCalls() {
+  vi.spyOn(store, 'open').mockResolvedValue(undefined)
+  vi.spyOn(store, 'getCanvas').mockImplementation((id) => ({ id }) as Canvas)
+  vi.spyOn(access, 'canvasRole').mockResolvedValue('edit')
+}
+
+it('reports caught provider failures on the right call and keeps the tool reply intact', async () => {
+  allowImageCalls()
+  const failure = new Error('private-provider-detail')
+  failure.stack = `${failure}\n    at provider (/app/server/agents/imageGen.ts:123:7)`
+  vi.spyOn(imageGen, 'generateImage').mockImplementation(async (_user, { prompt }) => {
+    await Promise.resolve()
+    if (prompt === 'private-prompt') throw failure
+    throw new RetryLaterError('private-retry')
+  })
+  const response = await post([imageCall('board-one', 'private-prompt'), imageCall('board-two', 'retry')])
+  expect(response.status).toBe(200)
+  expect(await response.json()).toContainEqual(
+    expect.objectContaining({
+      id: 'board-one',
+      result: { isError: true, content: [{ type: 'text', text: 'Error: private-provider-detail' }] },
+    }),
+  )
+  expectFailure('mcp.tool', { tool: 'generate_image', canvas_id: 'board-one' })
+  expect(inspect(vi.mocked(analytics.capture).mock.calls, { depth: null })).toContain('server/agents/imageGen.ts')
+  expect(console.warn).toHaveBeenCalledOnce()
+  expect(console.warn).toHaveBeenCalledWith('[mcp] tool_error', expect.stringContaining('board-two'))
+})
+
+it('treats an invalid prompt as a refusal without sending a provider exception', async () => {
+  allowImageCalls()
+  const response = await post(imageCall('board', '  '))
+  expect(await response.json()).toMatchObject({
+    result: { isError: true, content: [{ text: 'Error: prompt must be a non-empty string' }] },
+  })
+  expect(console.warn).toHaveBeenCalledOnce()
+  expect(analytics.capture).not.toHaveBeenCalled()
+  expect(console.error).not.toHaveBeenCalled()
 })
 
 it('keeps validation errors, unknown tools and retryable refusals out of exception tracking', async () => {

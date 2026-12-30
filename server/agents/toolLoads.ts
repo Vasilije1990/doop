@@ -132,9 +132,10 @@ export function loadToolTargets(server: McpServer, diagnostics?: McpDiagnostics)
     return register(name, config, (async (...params: unknown[]) => {
       const call = diagnostics?.begin((params.at(-1) as { requestId: RequestId }).requestId, name)
       let executing = false
+      const invoke = () => (callback as (...forwarded: unknown[]) => unknown)(...params)
       const forward = () => {
         executing = true
-        return (callback as (...forwarded: unknown[]) => unknown)(...params)
+        return call && diagnostics ? diagnostics.run(call, invoke) : invoke()
       }
       const reads = (config as { annotations?: { readOnlyHint?: boolean } }).annotations?.readOnlyHint
       try {

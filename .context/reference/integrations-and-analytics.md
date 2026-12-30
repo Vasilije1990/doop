@@ -243,7 +243,9 @@ Events, payloads, signature check and private addresses are in [docs/webhooks.md
     and the tool name when known. The response's `X-Request-Id` comes from `X-Railway-Request-Id` or a UUID.
     `mcp.request` covers an exception during setup or transport and `mcp.http` catches an otherwise unreported
     5xx at response finish. `mcp.auth` covers a failed grant lookup. `mcp.load` and `mcp.tool` cover exceptions
-    loading the tool's targets and running its handler, even when the SDK answers HTTP 200. Only HTTP failures
+    loading the tool's targets and running its handler, even when the SDK answers HTTP 200. A handler that
+    catches a provider exception calls `reportCaughtToolError` before returning the agent's reply. Per-call
+    async context keeps concurrent failures separate and the reply carries no diagnostic data. Only HTTP failures
     carry `status`. Error messages and causes can contain the edit, so the reports keep a fixed description
     and source locations. Refusals, validation errors and premature disconnects stay in server logs.
   - Browser: the request helper (`reportedFetch` behind `req` in `src/lib/api.ts`) sends `api_request_failed`
