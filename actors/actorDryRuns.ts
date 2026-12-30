@@ -22,7 +22,6 @@ import type {
 } from './actor.ts'
 import type { LibraryFields } from './actorCommandStore.ts'
 import { ActorTokenStore } from './actorTokenStore.ts'
-import type { ActorUsage } from './actorUsage.ts'
 import { ActorComponentStore } from './actorComponentStore.ts'
 import type { WriteStoreOptions } from './actorWriteStore.ts'
 
@@ -84,7 +83,7 @@ export function dryComponentRun(
   revision: number,
   command: DryRunComponentCommand | DryRunLibraryCommand,
   settings: DryRunSettings,
-  options: WriteStoreOptions & { usage?: ActorUsage },
+  options: WriteStoreOptions,
 ): DryRunAnswer {
   const store = new ActorComponentStore(db, canvasId, settings, asLibraryFields(command), options)
   let result: DryRunComponentResult | undefined
