@@ -1,7 +1,7 @@
--- schema.ts no longer has feedback and memory_proposals. The tables stay for one more release: the server before this one
--- reads both whenever somebody opens a canvas, so no canvas would open on it without them. Until they go, Postgres
--- deletes their rows with the canvas, since the code no longer does.
--- Then: DROP TABLE "feedback"; DROP TABLE "memory_proposals";
+-- schema.ts no longer has feedback, memory_proposals and decisions.distilled_at. They stay for one more release: the
+-- server before this one reads all three whenever somebody opens a canvas, so no canvas would open on it without them.
+-- Until the tables go, Postgres deletes their rows with the canvas, since the code no longer does.
+-- Then: DROP TABLE "feedback"; DROP TABLE "memory_proposals"; ALTER TABLE "decisions" DROP COLUMN "distilled_at";
 -- The tables are locked in the order a deletion takes them.
 LOCK TABLE "canvases", "feedback", "memory_proposals" IN SHARE ROW EXCLUSIVE MODE;--> statement-breakpoint
 DELETE FROM "feedback" WHERE NOT EXISTS (SELECT 1 FROM "canvases" WHERE "canvases"."id" = "feedback"."canvas_id");--> statement-breakpoint
