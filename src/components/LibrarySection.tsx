@@ -356,7 +356,8 @@ export function LibraryUpgradeFlow({
   if (list.error)
     return (
       <Modal size="sm" onClose={onClose}>
-        <LoadFailed queries={[list]} fallback={t('home.workspacesLoadFailed')} />
+        <ModalTitle>{t('home.moveTitle', { name: canvas.name })}</ModalTitle>
+        <LoadFailed queries={[list]} fallback={t('home.workspacesLoadFailed')} className="mt-5" />
       </Modal>
     )
   if (!workspaces) return null

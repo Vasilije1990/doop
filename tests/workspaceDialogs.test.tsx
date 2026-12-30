@@ -104,6 +104,9 @@ it('does not offer to make a workspace to someone whose workspaces could not be 
   await render(flow())
   expect(alertText()).toContain('Could not load your workspaces.')
   expect(text()).not.toContain('Create workspace')
+  /* a screen reader names the dialog by its title */
+  const title = document.querySelector('[role=dialog]')?.getAttribute('aria-labelledby')
+  expect(document.getElementById(title ?? '')?.textContent).toContain('Kit')
   failing = false
   await click('Retry')
   expect(text()).toContain('Move')
