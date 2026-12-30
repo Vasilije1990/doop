@@ -1,3 +1,5 @@
+import type { Canvas } from '../../../shared/types.ts'
+import { candidateFrames } from '../components/componentPlacements.ts'
 import { readOutlines } from '../../db/writes/frameOutline.ts'
 import { store } from '../store.ts'
 import { frameStyle, importedFromKnown, keepOutline, outlineKnown, placedIn } from './storedText.ts'
@@ -8,7 +10,7 @@ const SLICE_MS = 8
 /** Have what a list says of the canvas's frames (server/canvas/frames/storedText.ts) at hand: from their rows,
  *  and from the HTML of those alone whose row does not say it yet, saved last by a release
  *  without it or copied and not written since. */
-export async function loadOutlines(canvasId: string): Promise<void> {
+export async function loadOutlines(canvasId: string, styles = true): Promise<void> {
   /* an actor canvas's frames are as its actor has them after this */
   const canvas = await store.loadPages(canvasId, [])
   if (!canvas) return
@@ -31,7 +33,7 @@ export async function loadOutlines(canvasId: string): Promise<void> {
     /* dropped, or its page let go, meanwhile: the list says so when it reads it */
     if (!outlineKnown(frame)) continue
     placedIn(frame, canvas.components ?? [])
-    if (!canvas.tokens?.length) frameStyle(frame)
+    if (styles && !canvas.tokens?.length) frameStyle(frame)
   }
 }
 
@@ -46,4 +48,24 @@ export async function loadImportedFrom(canvasId: string): Promise<void> {
       [],
       missing.map((frame) => frame.id),
     )
+}
+
+/** Keep every main available for writes that reconcile an embedded component or adopt one. */
+export async function loadComponentFrames(
+  canvas: Canvas,
+  ids: readonly string[],
+  mode: 'read' | 'write',
+  target?: string,
+) {
+  await loadOutlines(canvas.id, false)
+  const needed = new Set<string>()
+  if (mode === 'write') {
+    for (const def of canvas.components ?? []) if (def.mainFrameId) needed.add(def.mainFrameId)
+    if (target && store.getFrame(target)?.canvasId === canvas.id) needed.add(target)
+  }
+  const candidate = candidateFrames(canvas, ids)
+  for (const frame of canvas.frames) if (candidate(frame)) needed.add(frame.id)
+  const frames = [...needed]
+  if (frames.length) await store.loadPages(canvas.id, [], frames)
+  return { pages: [], frames }
 }

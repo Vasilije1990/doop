@@ -162,6 +162,36 @@ it('stores direct dependencies, including unresolved swaps, without rewriting fr
   expect(await refsOf(canvasId)).toEqual(before)
 })
 
+it('loads only direct and nested candidates for a component write and verifies swaps before counting', async () => {
+  const { canvasId, ids } = await coldCanvas()
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
+  const { usageOf } = await import('../server/canvas/components/componentUsage.ts')
+  await withArgsCanvases(
+    { canvas_id: canvasId, component: 'Icon' },
+    () => {
+      expect(loaded(canvasId).sort()).toEqual(['Buttons', 'Icon', 'Swapped'])
+      const usage = usageOf(store.getCanvas(canvasId)!, icon.id)
+      expect(usage.frames.map((frame) => frame.id).sort()).toEqual([ids.Buttons, ids.Icon].sort())
+      expect(usage.instances).toBe(3)
+    },
+    'update_component',
+  )
+  await restart(canvasId)
+  await withArgsCanvases(
+    { canvas_id: canvasId, name: 'Unused' },
+    () => expect(loaded(canvasId)).toEqual([]),
+    'create_component',
+  )
+  await withArgsCanvases(
+    { canvas_id: canvasId, component: 'Star' },
+    () => {
+      expect(loaded(canvasId).sort()).toEqual(['Filled', 'Swapped'])
+      expect(usageOf(store.getCanvas(canvasId)!, star.id).instances).toBe(2)
+    },
+    'delete_component',
+  )
+})
+
 it('writes which components a frame places, a swapped one and one in a slot as well', async () => {
   const { canvasId, ids } = await coldCanvas()
   const [stored] = await db.select({ html: frames.html }).from(frames).where(eq(frames.id, ids.Swapped))

@@ -11,6 +11,7 @@ import {
 } from './componentActions.ts'
 import { isLibrary, LibraryAdoptError } from './componentLibrary.ts'
 import { detached, stand, transaction } from '../../db/writes/journal.ts'
+import { loadComponentFrames } from '../frames/frameOutlines.ts'
 import * as propagation from '../frames/propagation.ts'
 import { RetryLaterError } from '../../lib/retryLater.ts'
 import { store } from '../store.ts'
@@ -56,7 +57,8 @@ export async function updateLibraryConsumers(
   for (const [index, consumer] of waiting.entries()) {
     /* opened again before it is asked about: the walk can outlast the read that listed it, and
        the canvas leave memory meanwhile. Gone meanwhile: nothing to update */
-    if (!(await store.open(consumer.canvas_id))) continue
+    const openedCanvas = await store.open(consumer.canvas_id)
+    if (!openedCanvas) continue
     if (!(await options.canEdit(consumer.canvas_id))) {
       report.skipped.push(noEditAccess(consumer))
       continue
@@ -64,7 +66,7 @@ export async function updateLibraryConsumers(
     /* whether this canvas's own pull was committed before something failed */
     let landed = false
     try {
-      const canvas = await store.load(consumer.canvas_id)
+      const canvas = await loadConsumer(openedCanvas, library)
       /* deleted, or moved out of the workspace, while an earlier canvas was being read */
       if (!canvas) continue
       const release = store.hold(canvas.id)
@@ -119,6 +121,21 @@ export async function updateLibraryConsumers(
     actions.broadcastLibrary(library, actor)
   }
   return report
+}
+
+// Imported tokens can restyle any frame. With a component-only publication, even a
+// nested change can only reach frames using one of this library's definitions.
+async function loadConsumer(canvas: Canvas, library: Canvas) {
+  if (!library.tokens?.length && store.canvasIfLoaded(canvas.id) === canvas) {
+    const linked = (canvas.components ?? []).filter((def) => def.source?.canvasId === library.id)
+    await loadComponentFrames(
+      canvas,
+      linked.map((def) => def.id),
+      'write',
+    )
+    if (!library.tokens?.length && store.canvasIfLoaded(canvas.id) === canvas) return canvas
+  }
+  return store.load(canvas.id)
 }
 
 /** Why the walk stopped, in words fit for the person: a refusal's own message, a fixed one for
