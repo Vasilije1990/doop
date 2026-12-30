@@ -82,7 +82,6 @@ export default defineConfig({
     'typescript/no-import-type-side-effects': 'off',
     'typescript/no-non-null-assertion': 'off',
     'typescript/no-unnecessary-type-assertion': 'off',
-    'typescript/no-unsafe-return': 'off',
     'typescript/no-unsafe-type-assertion': 'off',
     'typescript/use-unknown-in-catch-callback-variable': 'off',
     'unicorn/catch-error-name': 'off',
@@ -114,6 +113,15 @@ export default defineConfig({
     {
       files: ['{ios,server,src,tests}/**'],
       rules: { 'typescript/no-unsafe-argument': 'off', 'typescript/no-unsafe-call': 'off' },
+    },
+    {
+      files: [
+        'tests/**',
+        'ios/ConnectionTests/server.ts',
+        'src/components/Onboarding.tsx',
+        'src/lib/{api,frameClipboard}.ts',
+      ],
+      rules: { 'typescript/no-unsafe-return': 'off' },
     },
     // Functions like useLibraryComponent outside React are ordinary calls.
     { files: ['{scripts,server,shared}/**/*.{js,ts,mjs}'], rules: { 'react/rules-of-hooks': 'off' } },
