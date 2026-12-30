@@ -14,6 +14,13 @@ vi.mock('../server/db/index.ts', () => ({
   },
 }))
 
+const servers = new Set<http.Server>()
+const { listen: listenOn } = http.Server.prototype
+vi.spyOn(http.Server.prototype, 'listen').mockImplementation(function (this: http.Server, ...args: unknown[]) {
+  servers.add(this)
+  return Reflect.apply(listenOn, this, args)
+})
+
 const listen = (port: number) =>
   new Promise<http.Server>((resolve) => {
     const server = http.createServer().listen(port, '127.0.0.1', () => resolve(server))
@@ -50,7 +57,11 @@ vi.stubGlobal('fetch', async (input: URL | string, init?: RequestInit) => {
     return refusal ? Response.json({ error: refusal }, { status: 400 }) : Response.json(tokens)
   return new Response('not found', { status: 404 })
 })
-afterAll(() => vi.unstubAllGlobals())
+afterAll(() => {
+  for (const server of servers) server.close()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 beforeEach(() => {
   refusal = null
