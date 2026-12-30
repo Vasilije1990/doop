@@ -43,12 +43,12 @@ or a lint test. The rules code has to follow are in [CODESTYLE.md](CODESTYLE.md#
 
 - `eslint-js` is `oxlint-plugin-eslint`, the Oxc team's build of ESLint's own rules as an oxlint JS plugin, kept at
   oxlint's version; `no-restricted-syntax` is the one rule used from it, since oxlint has no native one. `doop`,
-  `boundaries`, `comments` and `fast-tests` are this repo's own JS plugins (`scripts/lint-isolated-functions.mjs`,
-  `scripts/lint-import-boundaries.mjs`, `scripts/lint-comments.mjs`, `scripts/lint-fast-tests.mjs`).
-  None loads type information.
-- `comments/max-lines` enforces the [comment limit](CODESTYLE.md#comments) in `src/`, `server/`, `shared/` and
-  `actors/`. It counts delimiters in block comments and JSDoc. Consecutive standalone `//` lines count as one
-  comment. Trailing `//` comments and TypeScript and lint directives break the run. Marked license notices are exempt.
+  `boundaries` and `fast-tests` are this repo's own JS plugins (`scripts/lint-isolated-functions.mjs`,
+  `scripts/lint-import-boundaries.mjs`, `scripts/lint-fast-tests.mjs`). None of them loads type information.
+- `@bensandee/eslint-plugin` enforces the [comment limit](CODESTYLE.md#comments) in `src/`, `server/`, `shared/`
+  and `actors/`. It counts block delimiters and groups consecutive standalone `//` lines, including directives.
+  For a required notice, put `/* oxlint-disable-next-line bensandee/max-comment-lines -- required license */`
+  above it. A `//` directive would count as part of a `//` block.
 - `fast-tests/no-isolated-apis` holds a `tests/**/*.fast.test.{ts,tsx}` file, which runs without isolation
   ([TESTING.md](TESTING.md)), to what is safe there: no `vi.mock`, `vi.doMock`, `vi.hoisted`, `vi.resetModules`,
   `vi.stubGlobal`, `vi.stubEnv` or `vi.useFakeTimers`, and no `@vitest-environment` (found anywhere in the file's
