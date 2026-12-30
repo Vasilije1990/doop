@@ -3,9 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({ listSkills: vi.fn() }))
-vi.mock('../src/lib/api', () => ({ api: { listSkills: mocks.listSkills }, errorMessage: () => 'failed' }))
+vi.mock('../src/lib/api', () => ({ api: {}, call: mocks.listSkills, errorMessage: () => 'failed' }))
 import { Skills } from '../src/components/Skills'
 import { MAX_SKILLS, type Skill } from '../shared/skills'
+import { withQueries } from './support/queries'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const skill = (i: number): Skill => ({
@@ -35,7 +36,7 @@ const formOpen = () => document.body.textContent?.includes('Handle') ?? false
 it('opens the create form from ?skill=new once the list shows there is room', async () => {
   let answer: (list: Skill[]) => void = () => {}
   mocks.listSkills.mockReturnValue(new Promise((resolve) => (answer = resolve)))
-  await act(async () => root.render(<Skills workspaceId="ws1" />))
+  await act(async () => root.render(withQueries(<Skills workspaceId="ws1" />)))
   /* not before the list is known */
   expect(formOpen()).toBe(false)
   await act(async () => answer([skill(1)]))
@@ -46,14 +47,14 @@ it('opens the create form from ?skill=new once the list shows there is room', as
 
 it('keeps the form shut on a full scope and says why', async () => {
   mocks.listSkills.mockResolvedValue(Array.from({ length: MAX_SKILLS }, (_, i) => skill(i)))
-  await act(async () => root.render(<Skills workspaceId="ws1" />))
+  await act(async () => root.render(withQueries(<Skills workspaceId="ws1" />)))
   expect(formOpen()).toBe(false)
   expect(host.textContent).toContain(`There is room for ${MAX_SKILLS} skills`)
 })
 
 it('keeps a typed "/" in the handle and adds one when it is left out', async () => {
   mocks.listSkills.mockResolvedValue([])
-  await act(async () => root.render(<Skills workspaceId="ws1" />))
+  await act(async () => root.render(withQueries(<Skills workspaceId="ws1" />)))
   const field = document.querySelector<HTMLInputElement>('input[placeholder="/brand-check"]')!
   const type = (value: string) =>
     act(() => {
@@ -67,4 +68,11 @@ it('keeps a typed "/" in the handle and adds one when it is left out', async () 
   type('')
   type('brand-check')
   expect(field.value).toBe('/brand-check')
+})
+
+it('says a list that could not be loaded is that, not an empty one', async () => {
+  mocks.listSkills.mockRejectedValue(new Error('offline'))
+  await act(async () => root.render(withQueries(<Skills workspaceId="ws1" />)))
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('failed')
+  expect(host.textContent).not.toContain('No skills yet')
 })
