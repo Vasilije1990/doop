@@ -315,7 +315,7 @@ export function installProto(): void {
     true,
   )
 
-  /* Give the design's own Escape interaction priority over the editor relay. */
+  /* Leave Escape to the relay so the player can close an overlay before offering the key to the frame. */
   document.addEventListener(
     'keydown',
     (ev) => {

@@ -293,7 +293,7 @@ export function PrototypePlayer({
     setMove({ from, to, transition: from.transition, duration: from.duration, back: true, ready: false })
   }
 
-  /* Side buttons should step through prototype history before leaving the player. */
+  /* At the root of a desktop prototype, native Back could switch tabs. */
   function sideStep(direction: SideButtonStep) {
     const step = sideButtonMove(direction, {
       depth: stackRef.current.at(-1)?.depth ?? 0,
