@@ -44,7 +44,7 @@ export const panels: Catalog['panels'] = {
   memoryRules: 'Правила',
   memoryDecisions: 'Решения',
   memoryIntroRules: '— инструкции по стилю, которые агенты читают перед работой.',
-  memoryIntroDecisions: '— то, о чём люди договорились с агентами, чтобы это учитывали и следующие агенты.',
+  memoryIntroDecisions: '— запись того, о чём люди договорились с агентами, и почему.',
   memoryNew: '+ Добавить',
   memoryRulesHint: 'Правила стиля для всех агентов на холсте.',
   memorySaveFailed: 'ошибка сохранения',

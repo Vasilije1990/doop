@@ -41,7 +41,7 @@ export const panels = {
   memoryRules: 'Rules',
   memoryDecisions: 'Decisions',
   memoryIntroRules: '— style guides agents read before designing.',
-  memoryIntroDecisions: '— what people settled with agents, so later agents follow it too.',
+  memoryIntroDecisions: '— a record of what people settled with agents, and why.',
   memoryNew: '+ New',
   memoryRulesHint: 'Style guides every agent reads before designing here.',
   memorySaveFailed: 'save failed',
