@@ -358,7 +358,7 @@ export const ANTHROPIC_MODELS: ModelOption[] = [
 
 export const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-5'
 
-/** Subscription availability varies, so those accounts keep their selected model for image descriptions. */
+/** ChatGPT has no override because available models vary by plan. */
 export const DESCRIBER_MODELS: Readonly<Record<string, string>> = {
   'anthropic-key': 'claude-haiku-5-5',
   'gemini-key': 'gemini-3.8-flash',
