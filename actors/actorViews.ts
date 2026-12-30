@@ -50,7 +50,7 @@ export function viewReader(
   function versionsMatch(raw: string) {
     try {
       const entries: unknown = JSON.parse(raw)
-      return Array.isArray(entries) && entries.every(isHeld)
+      return Array.isArray(entries) && entries.length > 0 && entries.every(isHeld)
     } catch {
       return false
     }
@@ -58,8 +58,7 @@ export function viewReader(
 
   function isHeld(entry: unknown) {
     if (!Array.isArray(entry) || entry.length !== 2) return false
-    const [id, version]: unknown[] = entry
-    return typeof id === 'string' && typeof version === 'string' && versions.get(id) === version
+    return typeof entry[0] === 'string' && typeof entry[1] === 'string' && versions.get(entry[0]) === entry[1]
   }
 }
 

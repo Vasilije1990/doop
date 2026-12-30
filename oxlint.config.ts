@@ -83,7 +83,6 @@ export default defineConfig({
     'typescript/no-non-null-assertion': 'off',
     'typescript/no-unnecessary-type-assertion': 'off',
     'typescript/no-unsafe-argument': 'off',
-    'typescript/no-unsafe-assignment': 'off',
     'typescript/no-unsafe-return': 'off',
     'typescript/no-unsafe-type-assertion': 'off',
     'typescript/use-unknown-in-catch-callback-variable': 'off',
@@ -109,7 +108,10 @@ export default defineConfig({
     'vitest/valid-title': 'off',
   },
   overrides: [
-    { files: ['{ios,scripts,server,src,tests}/**'], rules: { 'typescript/no-unsafe-member-access': 'off' } },
+    {
+      files: ['{ios,scripts,server,src,tests}/**'],
+      rules: { 'typescript/no-unsafe-assignment': 'off', 'typescript/no-unsafe-member-access': 'off' },
+    },
     { files: ['{ios,server,src,tests}/**'], rules: { 'typescript/no-unsafe-call': 'off' } },
     // Functions like useLibraryComponent outside React are ordinary calls.
     { files: ['{scripts,server,shared}/**/*.{js,ts,mjs}'], rules: { 'react/rules-of-hooks': 'off' } },
