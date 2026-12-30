@@ -50,7 +50,7 @@ export function candidateFrames(canvas: Canvas, ids: readonly string[]) {
   return (frame: Frame) => {
     if (mains.has(frame.id) || !describedStill(frame)) return true
     const outline = filedOutline(frame)
-    if (!outline) return true
+    if (!outline?.verified) return true
     for (const id of outline.placed.keys()) if (wanted.has(id)) return true
     return false
   }

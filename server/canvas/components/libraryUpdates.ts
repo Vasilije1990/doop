@@ -7,9 +7,10 @@ import {
   libraryConsumers,
   requireLibraryPlan,
   requireLibraryPublisher,
+  waitingLibraryUpdates,
   type LibraryUpdateOptions,
 } from './componentActions.ts'
-import { isLibrary, LibraryAdoptError } from './componentLibrary.ts'
+import { isLibrary, LibraryAdoptError, originOf, snapshotClosure } from './componentLibrary.ts'
 import { detached, stand, transaction } from '../../db/writes/journal.ts'
 import { loadComponentFrames } from '../frames/frameOutlines.ts'
 import * as propagation from '../frames/propagation.ts'
@@ -123,17 +124,29 @@ export async function updateLibraryConsumers(
   return report
 }
 
-// Imported tokens can restyle any frame. With a component-only publication, even a
-// nested change can only reach frames using one of this library's definitions.
+// A pull follows published dependencies across library boundaries. A token from
+// any of them can restyle a frame that places none of their components.
+function pullTargets(canvas: Canvas, libraryId: string) {
+  const ids = new Set<string>()
+  for (const def of waitingLibraryUpdates(canvas)) {
+    if (def.source?.canvasId !== libraryId) continue
+    const origin = originOf(canvas, def)
+    if (!origin) return
+    for (const entry of snapshotClosure(origin)) {
+      if (store.tokensIfLoaded(entry.canvasId)?.length !== 0) return
+      ids.add(entry.id)
+    }
+  }
+  return ids
+}
+
 async function loadConsumer(canvas: Canvas, library: Canvas) {
-  if (!library.tokens?.length && store.canvasIfLoaded(canvas.id) === canvas) {
-    const linked = (canvas.components ?? []).filter((def) => def.source?.canvasId === library.id)
-    await loadComponentFrames(
-      canvas,
-      linked.map((def) => def.id),
-      'write',
-    )
-    if (!library.tokens?.length && store.canvasIfLoaded(canvas.id) === canvas) return canvas
+  const targets = store.canvasIfLoaded(canvas.id) === canvas && pullTargets(canvas, library.id)
+  if (targets) {
+    await loadComponentFrames(canvas, [...targets], 'write')
+    // The publication could have gained another dependency during the read.
+    const current = store.canvasIfLoaded(canvas.id) === canvas && pullTargets(canvas, library.id)
+    if (current && [...current].every((id) => targets.has(id))) return canvas
   }
   return store.load(canvas.id)
 }

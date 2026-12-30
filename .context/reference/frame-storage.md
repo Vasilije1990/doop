@@ -344,7 +344,11 @@ page: [INDEX.md](INDEX.md).
   the target. The full view, `list_components` and `get_component` need what each frame uses (below). Component creation,
   update, version restore and deletion also load the mains and any named target. They follow component dependencies
   up to enclosing components and use current placements to load candidate frames, checking the rendered instances
-  for overrides. Missing and outdated outlines fall back to reading the frame. Every other tool,
+  for overrides. A saved placement list can rule out a frame only while `placements_at` matches its version.
+  Missing, named or unresolved placements, lost references and expanded instances take the full read path.
+  The first component operation on older rows checks the stored text and marks verified versions in one guarded
+  update. Library pulls include nested publications from other libraries and load all frames if any source can
+  bring tokens that restyle unrelated frames. Every other tool,
   resident sweeps, automation pulls, ingest and the local and Gemini agent endpoints load the whole canvas.
   `/i/` renders read the one frame's HTML
   (`renderableFrame`, `server/canvas/frames/unloadedFrames.ts`) instead of loading its page. Reading an unloaded frame's `html` throws

@@ -192,6 +192,42 @@ it('loads only direct and nested candidates for a component write and verifies s
   )
 })
 
+it('loads unresolved names when a later definition makes their instances render', async () => {
+  const { canvasId, ids } = await coldCanvas({
+    Plain: HTML.Plain,
+    Buttons: '<doop-use component="Upcoming"></doop-use>',
+  })
+  expect((await refsOf(canvasId)).Buttons).toBeUndefined()
+  const upcoming = component('cupcoming1', 'Upcoming', '<b data-doop-part="root">Here</b>')
+  await restart(canvasId, [...DEFS, upcoming])
+  const { withArgsCanvases } = await import('../server/agents/toolLoads.ts')
+  const { usageOf } = await import('../server/canvas/components/componentUsage.ts')
+  await withArgsCanvases(
+    { canvas_id: canvasId, component: upcoming.id },
+    () => {
+      expect(loaded(canvasId)).toEqual(['Buttons'])
+      expect(usageOf(store.getCanvas(canvasId)!, upcoming.id)).toMatchObject({
+        instances: 1,
+        frames: [{ id: ids.Buttons }],
+      })
+    },
+    'delete_component',
+  )
+})
+
+it('checks older placement lists once and only marks the version it read', async () => {
+  const { canvasId, ids } = await coldCanvas({ Plain: HTML.Plain, Buttons: HTML.Buttons, Icon: HTML.Icon })
+  const { loadComponentFrames } = await import('../server/canvas/frames/frameOutlines.ts')
+  const { verifyOutlines } = await import('../server/db/writes/frameOutline.ts')
+  await db.update(frames).set({ placementsAt: null }).where(eq(frames.canvasId, canvasId))
+  await verifyOutlines(new Map([[ids.Plain, store.getFrame(ids.Plain)!.updatedAt - 1]]))
+  await loadComponentFrames(store.getCanvas(canvasId)!, [star.id], 'read')
+  expect(loaded(canvasId)).toEqual(['Buttons', 'Icon', 'Plain'])
+  await restart(canvasId)
+  await loadComponentFrames(store.getCanvas(canvasId)!, [star.id], 'read')
+  expect(loaded(canvasId)).toEqual([])
+})
+
 it('writes which components a frame places, a swapped one and one in a slot as well', async () => {
   const { canvasId, ids } = await coldCanvas()
   const [stored] = await db.select({ html: frames.html }).from(frames).where(eq(frames.id, ids.Swapped))

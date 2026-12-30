@@ -1,8 +1,8 @@
 import type { Canvas } from '../../../shared/types.ts'
 import { candidateFrames } from '../components/componentPlacements.ts'
-import { readOutlines } from '../../db/writes/frameOutline.ts'
+import { readOutlines, verifyOutlines } from '../../db/writes/frameOutline.ts'
 import { store } from '../store.ts'
-import { frameStyle, importedFromKnown, keepOutline, outlineKnown, placedIn } from './storedText.ts'
+import { filedOutline, frameStyle, importedFromKnown, keepOutline, outlineKnown, placedIn } from './storedText.ts'
 
 /** How long reading frames' text may keep the thread before others get a turn. */
 const SLICE_MS = 8
@@ -64,8 +64,20 @@ export async function loadComponentFrames(
     if (target && store.getFrame(target)?.canvasId === canvas.id) needed.add(target)
   }
   const candidate = candidateFrames(canvas, ids)
-  for (const frame of canvas.frames) if (candidate(frame)) needed.add(frame.id)
+  const unchecked = []
+  for (const frame of canvas.frames) {
+    if (!candidate(frame)) continue
+    needed.add(frame.id)
+    if (filedOutline(frame)?.verified === false) unchecked.push(frame)
+  }
   const frames = [...needed]
   if (frames.length) await store.loadPages(canvas.id, [], frames)
+  const verified = new Map<string, number>()
+  for (const frame of unchecked) if (filedOutline(frame)?.verified) verified.set(frame.id, frame.updatedAt)
+  // A missed backfill only costs an extra read after eviction.
+  if (verified.size)
+    await verifyOutlines(verified).catch((error: unknown) =>
+      console.error('[db] could not mark verified frame placements', canvas.id, error),
+    )
   return { pages: [], frames }
 }
