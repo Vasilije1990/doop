@@ -28,7 +28,7 @@ export interface StreamRecord<W extends StreamWriter = StreamWriter> {
   escaped: boolean
   /** when it last received a chunk: an idle stream is settled only while this is still so */
   lastActivity: number
-  /** The design before the first chunk determines which inline data can be reused. */
+  /** The design before the first chunk determines which inline data and enum assignments can be reused. */
   base: string
   /** Raw tail before component expansion, used to detect inline data split across chunks. */
   tail: string
@@ -180,12 +180,13 @@ export function streamClosing<W extends StreamWriter>(
 
 /** Idle settlement catches component changes skipped during streaming. */
 export function settlingWrite(
-  host: Pick<StreamHost, 'prepareWhole' | 'components' | 'leanFrames'>,
+  host: Pick<StreamHost, 'prepareWhole' | 'components' | 'leanFrames' | 'stream'>,
   frameId: string,
   html: string,
   by: string,
 ) {
-  const prepared = host.prepareWhole(frameId, html, html, by, [])
+  const base = host.stream(frameId)?.base ?? ''
+  const prepared = host.prepareWhole(frameId, html, base, by, [])
   const changed = !sameSource(prepared.html, html, host.components(), host.leanFrames)
   return { ...prepared, html: changed ? prepared.html : undefined }
 }
