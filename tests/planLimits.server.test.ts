@@ -1,3 +1,4 @@
+import type { RouteAnswer } from '../shared/api'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 import { ttf } from './fontFiles.ts'
@@ -52,8 +53,8 @@ describe('the Free plan', () => {
   it('tells the app plans are on sale and the account is on Free', async () => {
     const me = await (await owner.get('/api/me')).json()
     expect(me).toMatchObject({ plan: 'free', billing: true })
-    const plans = await (await owner.get('/api/billing/plans')).json()
-    expect(plans.plans.map((p: { name: string }) => p.name)).toEqual(['Free', 'Pro', 'Enterprise'])
+    const plans: RouteAnswer<'GET /api/billing/plans'> = await (await owner.get('/api/billing/plans')).json()
+    expect(plans.plans.map((p) => p.name)).toEqual(['Free', 'Pro', 'Enterprise'])
   })
 
   it('holds two font families, and more faces of either', async () => {
