@@ -21,28 +21,35 @@ function framesInView(stage: HTMLElement) {
  *  Call it after the effect that places the camera on the page. */
 export function usePageCover(stageRef: RefObject<HTMLElement | null>, pageLoading: boolean): boolean {
   const page = useStore((s) => s.canvas && `${s.canvas.id}/${s.activePageId}`)
-  const [opened, setOpened] = useState<string | null>(null)
+  /* of this visit: leaving a page takes its designs down, so coming back waits for them again */
+  const [visit, setVisit] = useState({ page, opened: false })
+  if (visit.page !== page) setVisit({ page, opened: false })
+  const { opened } = visit
   useLayoutEffect(() => {
     const stage = stageRef.current
-    if (!stage || pageLoading || page === opened) return
+    if (!stage || pageLoading || opened) return
     let left = false
     let next = 0
-    const open = () => {
-      if (!left) setOpened(page)
-    }
+    const drawn = new Set<string>()
+    const open = () => setVisit({ page, opened: true })
     const limit = window.setTimeout(open, LIMIT_MS)
 
+    /* again after each answer: the zoom controls work meanwhile, and can bring more designs into view */
     function check() {
+      if (left) return
       const { pendingFrames } = useStore.getState()
       const { startingFrames } = editorSession()
-      const frames = framesInView(stage!)
+      const frames = framesInView(stage!).filter((f) => !drawn.has(f.id))
       if (!frames.length) return open()
       if (frames.some((f) => (pendingFrames[f.id] && !f.html) || startingFrames.has(f.id))) {
         next = requestAnimationFrame(check)
         return
       }
-      const painted = frames.map((f) => requestFrame(f.id, 'doop:painted', {}, { timeout: LIMIT_MS }))
-      void Promise.all(painted).then(open)
+      const asked = frames.map(async (f) => {
+        await requestFrame(f.id, 'doop:painted', {}, { timeout: LIMIT_MS })
+        drawn.add(f.id)
+      })
+      void Promise.all(asked).then(check)
     }
     check()
     return () => {
@@ -51,5 +58,5 @@ export function usePageCover(stageRef: RefObject<HTMLElement | null>, pageLoadin
       cancelAnimationFrame(next)
     }
   }, [stageRef, pageLoading, page, opened])
-  return pageLoading || page !== opened
+  return pageLoading || !opened
 }

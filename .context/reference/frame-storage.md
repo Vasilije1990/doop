@@ -420,9 +420,9 @@ page: [INDEX.md](INDEX.md).
   page's own color until every frame in view has painted its first document (`doop:painted`, which a design's head
   scripts can hold back), so the designs appear together (`usePageCover`, `src/components/stage/usePageCover.ts`).
   Frames out of view come in behind it. The page opens after 8 s with what it has. A rejoin of the page on screen
-  covers nothing. After 200 ms without the page the Stage shows a centred "Loading canvas…" on open or
-  "Loading page…" on a switch. An empty page opens immediately. The Stage fits the page once it is there (a fly-to a
-  frame there glides to its box at once and keeps it). Work on frames that may be elsewhere waits for their pages
+  covers nothing; coming back to a page does. After 200 ms without the page the Stage shows a centred "Loading canvas…"
+  on open or "Loading page…" on a switch. An empty page opens immediately. The Stage fits the page once it is there (a
+  fly-to a frame there glides to its box at once and keeps it). Work on frames that may be elsewhere waits for their pages
   (`loadPages`; `loadFramePages` follows each frame to the page it is on, and rejects if one is deleted or the canvas
   changes): a client-drawn export of a frame not on screen (`frameRaster.ts`), undo and redo of an HTML or layer-name
   step (`history/frameCommands.ts`), undo of a page copy answered without its frames' HTML (`unread` in
