@@ -107,8 +107,7 @@ page: [INDEX.md](INDEX.md).
   `liveActivityDelivery.test.ts`.
 
 - People ask agents for changes in comments. `get_feedback` once handed out replies to tasks; it is retired and always
-  answers an empty list, since `doop wait` in CLI 0.16 and older calls it (`mcpRepoCardsNotice.test.ts`). The `feedback`
-  and `memory_proposals` tables keep their old rows, which nothing reads.
+  answers an empty list, since `doop wait` in CLI 0.16 and older calls it (`mcpRepoCardsNotice.test.ts`).
 
 - Outside agents lose their live status after a minute of silence. A frame edit by the same account and
   agent name on that canvas within ten minutes of last activity reopens the same task and restores its
