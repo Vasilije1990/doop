@@ -33,6 +33,9 @@ MCP client.
 
 Three steps, about five minutes. Prefer not to run anything? [doop.design](https://doop.design) is the hosted version.
 
+Using a coding agent? Open the clone in Claude Code and ask it to "get me started": the
+[getting-started skill](.claude/skills/getting-started/SKILL.md) walks through these steps and checks each one.
+
 ### Step 1: Install Bun and Node
 
 Doop installs and builds with [Bun](https://bun.sh) and runs its server on [Node](https://nodejs.org) 26. You need
@@ -182,6 +185,10 @@ open source.
 PRs are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the commit conventions and code style; first-time
 contributors sign the [CLA](CLA.md), which a bot asks for on your first PR. Report security issues privately, as
 [SECURITY.md](SECURITY.md) describes.
+
+Found a bug or missing a feature? Open an [issue](https://github.com/doop-design/doop/issues), or ask your agent
+to "report this": the [report-issue skill](.claude/skills/report-issue/SKILL.md) checks for duplicates, collects
+the versions and drafts it for you to approve.
 
 ```bash
 bun run test        # the test suite
