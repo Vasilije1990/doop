@@ -364,7 +364,8 @@ onLocalEditSettled((frameId) => {
   const told = echoes.get(frameId)
   echoes.delete(frameId)
   const latest = told?.at(-1)
-  if (!latest || !useStore.getState().canvas?.frames.some((f) => f.id === frameId)) return
+  const held = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
+  if (!latest || !held || latest.updatedAt < held.updatedAt) return
   const isOwn = told!.every(({ updatedAt }) => isSavedHere(frameId, updatedAt))
   takeRoomFrame(latest, isOwn)
 })

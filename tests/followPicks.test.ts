@@ -251,6 +251,18 @@ describe('the selection when somebody else’s version of its frame comes in', (
       expect(held().updatedAt).toBe(4)
     })
 
+    it.each([
+      ['this tab', 2],
+      ['another tab', 5],
+    ])('does not lay what waited from %s over a newer version from somebody else', (_from, answered) => {
+      const [first, second] = moveTwice()
+      echo(FIRST, 2)
+      upsertRoomFrame(frame(THEIRS, 6), 'somebody-else')
+      first(answered)
+      second(answered)
+      expect(held()).toMatchObject({ html: THEIRS, updatedAt: 6 })
+    })
+
     it('does not bring back a frame deleted before the answer', () => {
       const [first, second] = moveTwice()
       echo(FIRST, 2)
