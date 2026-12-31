@@ -687,7 +687,7 @@ describe.skipIf(!findBrowserPath())('a person and an agent in one frame', { time
       await pickHeadline()
       const doc = await card()
       await edit(HEADLINE, '')
-      await doc.waitForFunction(() => !document.body.textContent!.includes('Headline'))
+      await doc.waitForFunction(() => !document.body.textContent.includes('Headline'))
       await page.keyboard.press('Delete')
       await pause()
       expect(await saved()).toEqual(['Price 10'])

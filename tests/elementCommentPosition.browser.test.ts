@@ -171,7 +171,7 @@ describe.skipIf(!findBrowserPath())('element comment pin placement', () => {
       )
     const picked = () => page.evaluate(() => window.commentPositionStore.getState().selectedElement?.selector)
     await show('', 1)
-    const design = (await (await page.$('iframe'))!.contentFrame())!
+    const design = await (await page.$('iframe'))!.contentFrame()
     await design.waitForSelector('p')
     await frameBarrier(page)
     await page.evaluate(() => window.commentPositionStore.getState().setTool('comment'))

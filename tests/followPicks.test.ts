@@ -200,6 +200,67 @@ describe('the selection when somebody else’s version of its frame comes in', (
     expect(selection()).toEqual({ frames: ['f1'], layers: [p(2)] })
   })
 
+  describe('and it is one of two saves made here in a row', () => {
+    const order = (...texts: string[]) => doc(texts.map((text) => `<p>${text}</p>`).join(''))
+    const [FIRST, SECOND] = [order('Two', 'One', 'Three'), order('Two', 'Three', 'One')]
+    const echo = (html: string, updatedAt: number) => upsertRoomFrame(frame(html, updatedAt), getIdentity().clientId)
+    const held = () => useStore.getState().canvas!.frames[0]!
+
+    /** the first layer goes down twice, each time saved before the last save is answered */
+    function moveTwice() {
+      useStore.getState().setCanvas(canvas(order('One', 'Two', 'Three')))
+      useStore.getState().select('f1')
+      return [FIRST, SECOND].map((html, i) => {
+        useStore.getState().patchFrameLocal('f1', { html })
+        pick(p(i + 2))
+        return beginLocalEdit('f1')
+      }) as [(version: number) => void, (version: number) => void]
+    }
+    const expectSecond = () => {
+      expect(selection()).toEqual({ frames: ['f1'], layers: [p(3)] })
+      expect(held().html).toBe(SECOND)
+    }
+
+    it('stays on the layer when the room tells of each before its answer', () => {
+      const [first, second] = moveTwice()
+      echo(FIRST, 2)
+      expectSecond()
+      first(2)
+      expectSecond()
+      echo(SECOND, 3)
+      second(3)
+      expectSecond()
+      expect(held().updatedAt).toBe(3)
+    })
+
+    it('stays on the layer when the room tells of the first after both answers', () => {
+      const [first, second] = moveTwice()
+      first(2)
+      second(3)
+      useStore.getState().upsertFrame(frame(SECOND, 3))
+      echo(FIRST, 2)
+      expectSecond()
+    })
+
+    it('is let go of when another tab has changed the frame after both', () => {
+      const [first, second] = moveTwice()
+      echo(order('Above', 'Two', 'Three', 'One'), 4)
+      first(2)
+      second(3)
+      expect(selection()).toEqual({ frames: [], layers: [] })
+      expect(held().updatedAt).toBe(4)
+    })
+
+    it('does not bring back a frame deleted before the answer', () => {
+      const [first, second] = moveTwice()
+      echo(FIRST, 2)
+      useStore.getState().removeFrame('f1')
+      first(2)
+      second(3)
+      expect(useStore.getState().canvas!.frames).toEqual([])
+    })
+  })
+
   it('keeps those of several layers that are known', () => {
     pick(p(1), p(2))
     ways[0]![1](THEIRS)

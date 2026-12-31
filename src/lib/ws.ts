@@ -20,7 +20,7 @@ import {
   startActorReads,
   stopActorReads,
 } from './actorReads'
-import { lastSavedHere } from './localEdits'
+import { hasLocalEdit, isSavedHere, lastSavedHere, onLocalEditSettled } from './localEdits'
 import { useStore } from './store'
 import { noteTheirSave } from './theirSaves'
 
@@ -357,12 +357,32 @@ function renderRevOf(def: { rev: number; renderRev?: number }): number {
   return def.renderRev ?? def.rev
 }
 
+/* The other tabs of a browser share its client id, so only the answers say which versions this one has made. Until they
+   are in, what the room tells of them waits: laid over the frame, it would take a newer edit made here back. */
+const echoes = new Map<string, WireFrame[]>()
+onLocalEditSettled((frameId) => {
+  const told = echoes.get(frameId)
+  echoes.delete(frameId)
+  const latest = told?.at(-1)
+  if (!latest || !useStore.getState().canvas?.frames.some((f) => f.id === frameId)) return
+  const isOwn = told!.every(({ updatedAt }) => isSavedHere(frameId, updatedAt))
+  takeRoomFrame(latest, isOwn)
+})
+
 /** Metadata-only updates must preserve the HTML already held here. */
 export function upsertRoomFrame(frame: WireFrame, clientId?: string) {
   if (views && frame.html === undefined) return views.roomFrame(frame, clientId)
+  const isThisBrowser = clientId === getIdentity().clientId
+  if (isThisBrowser && frame.html !== undefined && hasLocalEdit(frame.id)) {
+    echoes.set(frame.id, [...(echoes.get(frame.id) ?? []), frame])
+    return
+  }
+  takeRoomFrame(frame, isThisBrowser && isSavedHere(frame.id, frame.updatedAt))
+}
+
+function takeRoomFrame(frame: WireFrame, isOwn: boolean) {
+  if (isOwn && frame.updatedAt < lastSavedHere(frame.id)) return
   const s = useStore.getState()
-  /* the other tabs of a browser share its client id: only the version a save here was answered with is this one's */
-  const isOwn = clientId === getIdentity().clientId && lastSavedHere(frame.id) === frame.updatedAt
   if (!actorReadsActive(s.canvas?.id)) return s.upsertFrame(frame, { theirs: !isOwn })
   if (frame.html === undefined) return s.upsertFrameMeta(frame)
   s.upsertFrame(frame, { theirs: !isOwn })
