@@ -11,7 +11,7 @@ export const home: Catalog['home'] = {
   startCanvasFailed: 'Не удалось запустить холст',
   startImportFailed: 'Не удалось начать импорт',
   briefNotQueued: 'Задание не попало в очередь. Отправьте ещё раз',
-  loadFailed: 'Не удалось загрузить ваши холсты.',
+  loadFailed: 'Не удалось загрузить ваши холсты и пространства.',
   duplicateFailed: 'Не удалось создать копию холста',
   shareFailed: 'Не удалось открыть настройки доступа',
   linkCopied: 'Ссылка на холст скопирована',

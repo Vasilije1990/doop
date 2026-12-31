@@ -14,7 +14,7 @@ export const home: Catalog['home'] = {
   startCanvasFailed: '无法打开画布',
   startImportFailed: '无法启动导入',
   briefNotQueued: '需求未能加入队列——请重试发送',
-  loadFailed: '无法加载你的画布。',
+  loadFailed: '无法加载你的画布和工作区。',
   duplicateFailed: '无法复制画布',
   shareFailed: '无法打开分享窗口',
   linkCopied: '画布链接已复制',

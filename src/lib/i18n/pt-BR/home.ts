@@ -15,7 +15,7 @@ export const home: Catalog['home'] = {
   startCanvasFailed: 'Não foi possível iniciar o canvas',
   startImportFailed: 'Não foi possível iniciar a importação',
   briefNotQueued: 'O briefing não entrou na fila — tente enviá-lo de novo',
-  loadFailed: 'Não foi possível carregar seus canvases.',
+  loadFailed: 'Não foi possível carregar seus canvases e workspaces.',
   duplicateFailed: 'Não foi possível duplicar o canvas',
   shareFailed: 'Não foi possível abrir o compartilhamento',
   linkCopied: 'Link do canvas copiado',

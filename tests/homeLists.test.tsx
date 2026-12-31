@@ -99,14 +99,28 @@ it('says that the lists could not be loaded, on the page and in the rail, and lo
   await openHome()
   expect(alerts()).toEqual([
     expect.stringContaining('Could not load the sidebar.'),
-    expect.stringContaining('Could not load your canvases.'),
+    expect.stringContaining('Could not load your canvases and workspaces.'),
   ])
-  expect(page()).not.toContain('No canvases yet')
+  /* neither as if there were none, nor as if they were still on their way */
+  expect(page()).not.toContain('Start your first canvas')
+  expect(document.querySelector('[data-slot=skeleton]')).toBeNull()
   offline = false
   /* the two share their lists, so one Retry does for both */
   await click('Retry')
   expect(alerts()).toEqual([])
   expect(rail()).toContain('Acme')
+  expect(page()).toContain('Launch')
+})
+
+it('says on the page that only the workspaces could not be loaded: the rail may be folded away', async () => {
+  const answer = mocks.call.getMockImplementation()!
+  mocks.call.mockImplementation((key, ...args) =>
+    key === 'GET /api/workspaces' ? Promise.reject(new Error('offline')) : answer(key, ...args),
+  )
+  localStorage.setItem('doop-rail', 'narrow')
+  await openHome()
+  localStorage.removeItem('doop-rail')
+  expect(alerts()).toEqual([expect.stringContaining('Could not load your canvases and workspaces.')])
   expect(page()).toContain('Launch')
 })
 

@@ -171,7 +171,11 @@ export function Home() {
               show={show}
             />
 
-            <LoadFailed queries={[lists.canvases, lists.folders]} fallback={t('home.loadFailed')} className="mt-4" />
+            <LoadFailed
+              queries={[lists.canvases, lists.workspaces, lists.folders]}
+              fallback={t('home.loadFailed')}
+              className="mt-4"
+            />
 
             {shownFolders.length > 0 && (
               <FolderTiles
